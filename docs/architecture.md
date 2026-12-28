@@ -2,7 +2,7 @@
 
 ## Overview
 
-Caelum is a Go 1.27 service exposing REST and gRPC APIs for posts, categories,
+Caelum is a Go 1.27.5+ service exposing REST and gRPC APIs for posts, categories,
 tags, and comments. Its name combines Latin *caelum* (engraving chisel) with the
 southern constellation — crafted writing under the sky. It uses Kratos v3 as the
 transport and application lifecycle framework, protovalidate for request

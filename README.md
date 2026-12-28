@@ -23,7 +23,7 @@ backend written in Go.
 
 Technologies used:
 
-- [Go](https://go.dev/) 1.27
+- [Go](https://go.dev/) 1.27.5+
 - [Kratos](https://go-kratos.dev/) v3 for the service framework (HTTP + gRPC)
 - [log/slog](https://pkg.go.dev/log/slog) for structured logging
 - [OpenTelemetry](https://opentelemetry.io/) for optional OTLP trace export

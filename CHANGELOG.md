@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - handle chunked oversized request bodies as HTTP 413
 - redact cookies and API keys in structured logs and add a restrictive Content-Security-Policy header
 - update README and architecture documentation for migrations, metrics, and PostgreSQL testing
+- require Go 1.27.5 to include standard library security fixes
 - move HTTP request ID, metrics, tracing, and access logging to filters so bind
   errors, routing errors, probes, and body-limit failures are covered
 - switch request body limiting to a single streaming read with a bounded decode
