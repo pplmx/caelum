@@ -1,50 +1,55 @@
 package server
 
 import (
-	"github.com/go-kratos/kratos/v2/log"
-	"github.com/go-kratos/kratos/v2/middleware/logging"
-	"github.com/go-kratos/kratos/v2/middleware/recovery"
-	"github.com/go-kratos/kratos/v2/middleware/tracing"
-	"github.com/go-kratos/kratos/v2/middleware/validate"
-	"github.com/go-kratos/kratos/v2/transport/grpc"
-	"github.com/pplmx/blog-go/internal/service"
-	blogv1 "github.com/pplmx/pb/blog/v1"
-	"github.com/spf13/viper"
+	"log/slog"
+
+	oteltracing "github.com/go-kratos/kratos/contrib/otel/v3/tracing"
+	kmiddleware "github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/middleware/recovery"
+	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
+	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
+	"github.com/pplmx/caelum/internal/config"
+	"github.com/pplmx/caelum/internal/service"
 )
 
-// NewGRPCServer new a gRPC server.
+// NewGRPCServer creates a Kratos gRPC server.
 func NewGRPCServer(
-	logger log.Logger,
+	cfg *config.Config,
+	logger *slog.Logger,
 	categoryService *service.CategoryService,
 	commentService *service.CommentService,
 	postService *service.PostService,
 	tagService *service.TagService,
-) *grpc.Server {
-	opts := []grpc.ServerOption{
-		grpc.Middleware(
-			recovery.Recovery(),
-			tracing.Server(),
-			logging.Server(logger),
-			validate.Validator(),
-		),
+) *kgrpc.Server {
+	grpcCfg := config.GRPCConfig{}
+	if cfg != nil {
+		grpcCfg = cfg.GRPC
+	}
+	grpcCfg = grpcCfg.WithDefaults()
+
+	middlewares := []kmiddleware.Middleware{requestID()}
+	if cfg != nil && cfg.Tracing.Enabled {
+		middlewares = append(middlewares, oteltracing.Server(oteltracing.WithTracerName("caelum")))
+	}
+	middlewares = append(middlewares,
+		requestLogging(logger),
+		recovery.Recovery(recovery.WithLogger(logger)),
+		validateProto(),
+	)
+	opts := []kgrpc.ServerOption{
+		kgrpc.Middleware(middlewares...),
+		kgrpc.Address(grpcCfg.Addr),
+		kgrpc.Timeout(grpcCfg.Timeout),
+	}
+	if !grpcCfg.Reflection {
+		opts = append(opts, kgrpc.DisableReflection())
 	}
 
-	addr := viper.GetString("grpc.addr")
-	if addr != "" {
-		opts = append(opts, grpc.Address(addr))
-	}
+	srv := kgrpc.NewServer(opts...)
 
-	timeout := viper.GetDuration("grpc.timeout")
-	if timeout > 0 {
-		opts = append(opts, grpc.Timeout(timeout))
-	}
-
-	srv := grpc.NewServer(opts...)
-
-	// Register the service to the server.
-	blogv1.RegisterCategoryServiceServer(srv, categoryService)
-	blogv1.RegisterCommentServiceServer(srv, commentService)
-	blogv1.RegisterPostServiceServer(srv, postService)
-	blogv1.RegisterTagServiceServer(srv, tagService)
+	caelumv1.RegisterCategoryServiceServer(srv, categoryService)
+	caelumv1.RegisterCommentServiceServer(srv, commentService)
+	caelumv1.RegisterPostServiceServer(srv, postService)
+	caelumv1.RegisterTagServiceServer(srv, tagService)
 	return srv
 }

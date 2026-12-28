@@ -1,0 +1,116 @@
+package test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+)
+
+func TestGRPCCreatePostValidation(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	category := env.createCategory("gRPC")
+	tag := env.createTag("Proto")
+
+	ctx := t.Context()
+
+	endpoint, err := env.grpcServer.Endpoint()
+	if err != nil {
+		t.Fatalf("gRPC Endpoint() error = %v", err)
+	}
+	go func() {
+		_ = env.grpcServer.Start(ctx)
+	}()
+	t.Cleanup(func() {
+		_ = env.grpcServer.Stop(context.Background())
+	})
+
+	conn, err := grpc.NewClient(endpoint.Host, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("grpc.NewClient() error = %v", err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+	})
+
+	client := caelumv1.NewPostServiceClient(conn)
+	rpcCtx, rpcCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer rpcCancel()
+
+	invalidStatus := caelumv1.PostStatus_POST_STATUS_UNSPECIFIED
+	_, err = client.CreatePost(rpcCtx, &caelumv1.CreatePostRequest{
+		Title:   "Invalid",
+		Content: "body",
+		Status:  &invalidStatus,
+	}, grpc.WaitForReady(true))
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("CreatePost invalid status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+
+	categoryID := category.ID
+	tagID := tag.ID
+	resp, err := client.CreatePost(rpcCtx, &caelumv1.CreatePostRequest{
+		Title:      "gRPC Post",
+		Content:    "body",
+		CategoryId: &categoryID,
+		TagIds:     []uint32{tagID},
+	}, grpc.WaitForReady(true))
+	if err != nil {
+		t.Fatalf("CreatePost() error = %v", err)
+	}
+	if resp.GetPost().GetSlug() != "grpc-post" || resp.GetPost().GetStatus() != caelumv1.PostStatus_POST_STATUS_DRAFT {
+		t.Fatalf("unexpected gRPC post: %v", resp.GetPost())
+	}
+	if resp.GetPost().GetCategory().GetId() != categoryID {
+		t.Fatalf("gRPC post category = %v, want id %d", resp.GetPost().GetCategory(), categoryID)
+	}
+	if tags := resp.GetPost().GetTags(); len(tags) != 1 || tags[0].GetId() != tagID {
+		t.Fatalf("gRPC post tags = %v, want id %d", tags, tagID)
+	}
+}
+
+func TestProtoJSONCodec(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+
+	raw, err := json.Marshal(map[string]any{
+		"title":   "Proto JSON",
+		"content": "body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		env.httpServer.URL+"/api/v1/posts",
+		bytes.NewReader(raw),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/protojson")
+	req.Header.Set("Accept", "application/protojson")
+
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/v1/posts: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/protojson") {
+		t.Fatalf("Content-Type = %q, want application/protojson", resp.Header.Get("Content-Type"))
+	}
+}

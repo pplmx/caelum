@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package caelum.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/pplmx/caelum/api/caelum/v1;caelumv1";
+
+message Comment {
+  uint32 id = 1;
+  uint32 post_id = 2;
+  optional uint32 parent_id = 3;
+  string content = 4;
+  int32 rating = 5;
+  optional string nickname = 6;
+  optional string email = 7;
+  optional string website = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+service CommentService {
+  rpc CreateComment(CreateCommentRequest) returns (CreateCommentResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/comments"
+      body: "*"
+    };
+  }
+
+  rpc GetCommentThread(GetCommentThreadRequest) returns (GetCommentThreadResponse) {
+    option (google.api.http) = {get: "/api/v1/comments/{id}/thread"};
+  }
+
+  rpc ListPostComments(ListPostCommentsRequest) returns (ListPostCommentsResponse) {
+    option (google.api.http) = {get: "/api/v1/posts/{post_id}/comments"};
+  }
+
+  rpc DeleteComment(DeleteCommentRequest) returns (DeleteCommentResponse) {
+    option (google.api.http) = {delete: "/api/v1/comments/{id}"};
+  }
+}
+
+message CreateCommentRequest {
+  uint32 post_id = 1 [(buf.validate.field).uint32.gt = 0];
+  optional uint32 parent_id = 2 [(buf.validate.field).uint32.gt = 0];
+  string content = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 2000
+  }];
+  optional int32 rating = 4 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 5
+  }];
+  optional string nickname = 5 [(buf.validate.field).string.max_len = 255];
+  optional string email = 6 [(buf.validate.field).string.max_len = 255];
+  optional string website = 7 [(buf.validate.field).string.max_len = 255];
+}
+
+message CreateCommentResponse {
+  Comment comment = 1;
+}
+
+message GetCommentThreadRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message GetCommentThreadResponse {
+  repeated Comment comments = 1;
+}
+
+message ListPostCommentsRequest {
+  uint32 post_id = 1 [(buf.validate.field).uint32.gt = 0];
+  optional uint32 page = 2 [(buf.validate.field).uint32.gte = 1];
+  optional uint32 page_size = 3 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 100
+  }];
+}
+
+message ListPostCommentsResponse {
+  repeated Comment comments = 1;
+  uint32 total_count = 2;
+}
+
+message DeleteCommentRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message DeleteCommentResponse {
+  bool success = 1;
+}

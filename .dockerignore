@@ -8,3 +8,7 @@ compose.yml
 LICENSE*
 Makefile
 README.md
+bin
+coverage.out
+go.work
+go.work.sum

@@ -1,12 +1,11 @@
-version: Compose specification
+services:
+  caelum:
+    build: .
+    ports:
+      - "8080:8080"
+      - "9000:9000"
+    volumes:
+      - caelum-data:/data
 
-service:
-    blog-go:
-        build: .
-
-networks:
-    blog-go-net:
-        name: blog-go-net
-        ipam:
-            config:
-                -   subnet: 172.16.238.0/24
+volumes:
+  caelum-data:

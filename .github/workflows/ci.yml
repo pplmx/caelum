@@ -7,19 +7,97 @@ on:
     pull_request:
     workflow_dispatch:
 
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
 jobs:
+    lint:
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+
+            -   name: Set up Go
+                uses: actions/setup-go@v7
+                with:
+                    go-version-file: go.mod
+
+            -   name: Lint
+                uses: golangci/golangci-lint-action@v10
+                with:
+                    version: v2.16.0
+
+            -   name: Install protobuf tools
+                run: make proto-tools
+
+            -   name: Check protobuf formatting and lint
+                run: make proto-check
+
+            -   name: Verify generated protobuf code
+                run: |
+                    make proto-gen
+                    git diff --exit-code -- api
+
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+
+            -   name: Set up Go
+                uses: actions/setup-go@v7
+                with:
+                    go-version-file: go.mod
+
+            -   name: Vet
+                run: make vet
+
+            -   name: Test
+                run: make test
+
+    vulnerability:
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+
+            -   name: Set up Go
+                uses: actions/setup-go@v7
+                with:
+                    go-version-file: go.mod
+
+            -   name: Check vulnerabilities
+                run: make vuln
+
     build:
         runs-on: ubuntu-latest
         steps:
-            -   uses: actions/checkout@v5
+            -   uses: actions/checkout@v7
 
             -   name: Set up Go
-                uses: actions/setup-go@v6
+                uses: actions/setup-go@v7
                 with:
-                    go-version: 'stable'
+                    go-version-file: go.mod
 
             -   name: Build
                 run: make build
 
-            -   name: Test
-                run: make test
+    container:
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+
+            -   name: Set up Docker Buildx
+                uses: docker/setup-buildx-action@v4
+
+            -   name: Build image
+                uses: docker/build-push-action@v7
+                with:
+                    context: .
+                    load: true
+                    tags: caelum:ci
+                    build-args: VERSION=ci
+
+            -   name: Smoke test image
+                run: docker run --rm caelum:ci --version

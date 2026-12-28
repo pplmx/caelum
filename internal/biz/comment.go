@@ -1,48 +1,127 @@
 package biz
 
-import "github.com/go-kratos/kratos/v2/log"
+import (
+	"context"
+	"errors"
+	"time"
+)
 
+// Comment is the domain representation of a blog comment.
 type Comment struct {
-	ID       uint
-	PostID   uint
-	Content  string
-	ParentID uint
-	Rating   int
-	NickName string
-	Email    string
-	Website  string
+	ID        uint32
+	PostID    uint32
+	ParentID  *uint32
+	Content   string
+	Rating    int32
+	Nickname  string
+	Email     string
+	Website   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-// CommentRepo defines the storage interface for comment.
+// CommentRepo defines storage operations for comments.
 type CommentRepo interface {
-	SaveComment(*Comment) error
-	GetCommentsByID(uint) ([]*Comment, error) // if the comment has children, its children will be returned as well
-	GetPostCommentsByPostID(uint) ([]*Comment, error)
-	DeleteComment(uint) error // if the comment has children, its children will be deleted as well
+	CreateComment(ctx context.Context, comment *Comment) (*Comment, error)
+	GetCommentByID(ctx context.Context, id uint32) (*Comment, error)
+	// GetCommentsByID returns the comment and all of its descendants.
+	GetCommentsByID(ctx context.Context, id uint32) ([]*Comment, error)
+	// GetPostCommentsByPostID returns a page of comments belonging to a post.
+	GetPostCommentsByPostID(ctx context.Context, postID, page, pageSize uint32) ([]*Comment, uint32, error)
+	// DeleteComment removes the comment and all of its descendants.
+	DeleteComment(ctx context.Context, id uint32) error
 }
 
-// CommentUseCase defines the use case for comment.
+// CommentUseCase defines the use case for comments.
 type CommentUseCase struct {
-	log  *log.Helper
-	repo CommentRepo
+	commentRepo CommentRepo
+	postRepo    PostRepo
 }
 
-func NewCommentUseCase(repo CommentRepo, logger log.Logger) *CommentUseCase {
-	return &CommentUseCase{repo: repo, log: log.NewHelper(logger)}
+// NewCommentUseCase creates a new CommentUseCase.
+func NewCommentUseCase(commentRepo CommentRepo, postRepo PostRepo) *CommentUseCase {
+	return &CommentUseCase{commentRepo: commentRepo, postRepo: postRepo}
 }
 
-func (uc *CommentUseCase) CreateComment(c *Comment) error {
-	return uc.repo.SaveComment(c)
+// CreateComment validates and creates a comment.
+func (uc *CommentUseCase) CreateComment(ctx context.Context, c *Comment) (*Comment, error) {
+	if c == nil {
+		return nil, invalidf("comment is required")
+	}
+	if c.PostID == 0 {
+		return nil, invalidf("post_id is required")
+	}
+	if err := requireText("content", c.Content, 2000); err != nil {
+		return nil, err
+	}
+	if c.Rating < 0 || c.Rating > 5 {
+		return nil, invalidf("rating must be between 0 and 5")
+	}
+	if err := checkMaxRunes("nickname", c.Nickname, 255); err != nil {
+		return nil, err
+	}
+	if err := checkMaxRunes("email", c.Email, 255); err != nil {
+		return nil, err
+	}
+	if err := checkMaxRunes("website", c.Website, 255); err != nil {
+		return nil, err
+	}
+	if c.ParentID != nil && *c.ParentID == 0 {
+		c.ParentID = nil
+	}
+
+	if _, err := uc.postRepo.GetPostByID(ctx, c.PostID); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, invalidf("post %d does not exist", c.PostID)
+		}
+		return nil, err
+	}
+	if c.ParentID != nil {
+		parent, err := uc.commentRepo.GetCommentByID(ctx, *c.ParentID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil, invalidf("parent comment %d does not exist", *c.ParentID)
+			}
+			return nil, err
+		}
+		if parent.PostID != c.PostID {
+			return nil, invalidf("parent comment belongs to another post")
+		}
+	}
+	return uc.commentRepo.CreateComment(ctx, c)
 }
 
-func (uc *CommentUseCase) GetCommentsByID(id uint) ([]*Comment, error) {
-	return uc.repo.GetCommentsByID(id)
+// GetCommentsByID returns a comment and its descendants.
+func (uc *CommentUseCase) GetCommentsByID(ctx context.Context, id uint32) ([]*Comment, error) {
+	if id == 0 {
+		return nil, invalidf("comment id is required")
+	}
+	return uc.commentRepo.GetCommentsByID(ctx, id)
 }
 
-func (uc *CommentUseCase) GetPostCommentsByPostID(id uint) ([]*Comment, error) {
-	return uc.repo.GetPostCommentsByPostID(id)
+// GetPostCommentsByPostID returns a page of comments for a post.
+func (uc *CommentUseCase) GetPostCommentsByPostID(
+	ctx context.Context,
+	postID, page, pageSize uint32,
+) ([]*Comment, uint32, error) {
+	if postID == 0 {
+		return nil, 0, invalidf("post id is required")
+	}
+	if _, err := uc.postRepo.GetPostByID(ctx, postID); err != nil {
+		return nil, 0, err
+	}
+	return uc.commentRepo.GetPostCommentsByPostID(
+		ctx,
+		postID,
+		NormalizePage(page),
+		NormalizePageSize(pageSize),
+	)
 }
 
-func (uc *CommentUseCase) DeleteComment(id uint) error {
-	return uc.repo.DeleteComment(id)
+// DeleteComment removes a comment and its descendants.
+func (uc *CommentUseCase) DeleteComment(ctx context.Context, id uint32) error {
+	if id == 0 {
+		return invalidf("comment id is required")
+	}
+	return uc.commentRepo.DeleteComment(ctx, id)
 }

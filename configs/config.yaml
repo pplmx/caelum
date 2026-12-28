@@ -1,0 +1,32 @@
+# Runtime configuration. Values can be overridden with CAELUM_* environment
+# variables, for example CAELUM_DB_DSN or CAELUM_HTTP_ADDR.
+db:
+    driver: sqlite # sqlite | postgres
+    dsn: caelum.db
+    auto_migrate: true # disable when migrations are managed externally
+    max_open_conns: 25 # PostgreSQL only; SQLite uses a single connection
+    max_idle_conns: 5
+    conn_max_lifetime: 5m
+    conn_max_idle_time: 1m
+http:
+    addr: ":8080"
+    timeout: 5s # per-request context timeout
+    read_header_timeout: 5s
+    read_timeout: 15s
+    write_timeout: 15s
+    idle_timeout: 60s
+    max_body_bytes: 1048576 # 1 MiB request body limit
+grpc:
+    addr: ":9000"
+    timeout: 5s
+    reflection: false
+log:
+    level: info # debug | info | warn | error
+    format: text # text | json
+    add_source: false
+tracing:
+    enabled: false
+    service_name: caelum
+    endpoint: localhost:4317 # OTLP gRPC endpoint
+    insecure: true
+    sample_ratio: 1.0

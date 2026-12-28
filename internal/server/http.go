@@ -1,50 +1,65 @@
+// Package server wires HTTP and gRPC transports, middleware, and generated handlers.
 package server
 
 import (
-	"github.com/go-kratos/kratos/v2/log"
-	"github.com/go-kratos/kratos/v2/middleware/logging"
-	"github.com/go-kratos/kratos/v2/middleware/recovery"
-	"github.com/go-kratos/kratos/v2/middleware/tracing"
-	"github.com/go-kratos/kratos/v2/middleware/validate"
-	"github.com/go-kratos/kratos/v2/transport/http"
-	"github.com/pplmx/blog-go/internal/service"
-	blogv1 "github.com/pplmx/pb/blog/v1"
-	"github.com/spf13/viper"
+	"log/slog"
+
+	oteltracing "github.com/go-kratos/kratos/contrib/otel/v3/tracing"
+	kmiddleware "github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/middleware/recovery"
+	khttp "github.com/go-kratos/kratos/v3/transport/http"
+	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
+	"github.com/pplmx/caelum/internal/config"
+	"github.com/pplmx/caelum/internal/health"
+	"github.com/pplmx/caelum/internal/service"
 )
 
-// NewHTTPServer new an HTTP server.
+// NewHTTPServer creates a Kratos HTTP server.
 func NewHTTPServer(
-	logger log.Logger,
+	cfg *config.Config,
+	logger *slog.Logger,
+	checker health.Checker,
 	categoryService *service.CategoryService,
 	commentService *service.CommentService,
 	postService *service.PostService,
 	tagService *service.TagService,
-) *http.Server {
-	opts := []http.ServerOption{
-		http.Middleware(
-			recovery.Recovery(),
-			tracing.Server(),
-			logging.Server(logger),
-			validate.Validator(),
-		),
+) *khttp.Server {
+	httpCfg := config.HTTPConfig{}
+	if cfg != nil {
+		httpCfg = cfg.HTTP
+	}
+	httpCfg = httpCfg.WithDefaults()
+
+	middlewares := []kmiddleware.Middleware{requestID()}
+	if cfg != nil && cfg.Tracing.Enabled {
+		middlewares = append(middlewares, oteltracing.Server(oteltracing.WithTracerName("caelum")))
+	}
+	middlewares = append(middlewares,
+		requestLogging(logger),
+		recovery.Recovery(recovery.WithLogger(logger)),
+		validateProto(),
+	)
+	opts := []khttp.ServerOption{
+		khttp.Filter(securityHeaders, requestBodyLimit(httpCfg.MaxBodyBytes)),
+		khttp.Middleware(middlewares...),
+		khttp.NotFoundHandler(notFoundHandler()),
+		khttp.MethodNotAllowedHandler(methodNotAllowedHandler()),
+		khttp.Address(httpCfg.Addr),
+		khttp.Timeout(httpCfg.Timeout),
 	}
 
-	addr := viper.GetString("http.addr")
-	if addr != "" {
-		opts = append(opts, http.Address(addr))
-	}
+	srv := khttp.NewServer(opts...)
+	srv.ReadHeaderTimeout = httpCfg.ReadHeaderTimeout
+	srv.ReadTimeout = httpCfg.ReadTimeout
+	srv.WriteTimeout = httpCfg.WriteTimeout
+	srv.IdleTimeout = httpCfg.IdleTimeout
 
-	timeout := viper.GetDuration("http.timeout")
-	if timeout > 0 {
-		opts = append(opts, http.Timeout(timeout))
-	}
+	srv.HandleFunc("/healthz", healthHandler())
+	srv.HandleFunc("/readyz", readinessHandler(checker))
 
-	srv := http.NewServer(opts...)
-
-	// Register the service to the server.
-	blogv1.RegisterCategoryServiceHTTPServer(srv, categoryService)
-	blogv1.RegisterCommentServiceHTTPServer(srv, commentService)
-	blogv1.RegisterPostServiceHTTPServer(srv, postService)
-	blogv1.RegisterTagServiceHTTPServer(srv, tagService)
+	caelumv1.RegisterCategoryServiceHTTPServer(srv, categoryService)
+	caelumv1.RegisterCommentServiceHTTPServer(srv, commentService)
+	caelumv1.RegisterPostServiceHTTPServer(srv, postService)
+	caelumv1.RegisterTagServiceHTTPServer(srv, tagService)
 	return srv
 }

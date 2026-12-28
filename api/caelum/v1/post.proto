@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package caelum.v1;
+
+import "buf/validate/validate.proto";
+import "caelum/v1/category.proto";
+import "caelum/v1/tag.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/pplmx/caelum/api/caelum/v1;caelumv1";
+
+enum PostStatus {
+  POST_STATUS_UNSPECIFIED = 0;
+  POST_STATUS_DRAFT = 1;
+  POST_STATUS_PUBLISHED = 2;
+  POST_STATUS_ARCHIVED = 3;
+}
+
+message Post {
+  uint32 id = 1;
+  string title = 2;
+  string content = 3;
+  string slug = 4;
+  PostStatus status = 5;
+  optional string author = 6;
+  Category category = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  repeated Tag tags = 10;
+}
+
+service PostService {
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/posts"
+      body: "*"
+    };
+  }
+
+  rpc GetPost(GetPostRequest) returns (GetPostResponse) {
+    option (google.api.http) = {get: "/api/v1/posts/{id}"};
+  }
+
+  rpc GetPostBySlug(GetPostBySlugRequest) returns (GetPostBySlugResponse) {
+    option (google.api.http) = {get: "/api/v1/posts/slug/{slug}"};
+  }
+
+  rpc ListPosts(ListPostsRequest) returns (ListPostsResponse) {
+    option (google.api.http) = {get: "/api/v1/posts"};
+  }
+
+  rpc UpdatePost(UpdatePostRequest) returns (UpdatePostResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/posts/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeletePost(DeletePostRequest) returns (DeletePostResponse) {
+    option (google.api.http) = {delete: "/api/v1/posts/{id}"};
+  }
+
+  rpc DeletePostBySlug(DeletePostBySlugRequest) returns (DeletePostBySlugResponse) {
+    option (google.api.http) = {delete: "/api/v1/posts/slug/{slug}"};
+  }
+}
+
+message CreatePostRequest {
+  string title = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+  }];
+  string content = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 10000
+  }];
+  optional string author = 3 [(buf.validate.field).string.max_len = 255];
+  optional uint32 category_id = 4 [(buf.validate.field).uint32.gt = 0];
+  repeated uint32 tag_ids = 5 [(buf.validate.field).repeated = {
+    unique: true
+    items: {
+      uint32: {gt: 0}
+    }
+  }];
+  optional PostStatus status = 6 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}
+
+message CreatePostResponse {
+  Post post = 1;
+}
+
+message GetPostRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message GetPostResponse {
+  Post post = 1;
+}
+
+message GetPostBySlugRequest {
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 255
+  }];
+}
+
+message GetPostBySlugResponse {
+  Post post = 1;
+}
+
+message ListPostsRequest {
+  optional string author = 1 [(buf.validate.field).string.max_len = 255];
+  optional uint32 category_id = 2 [(buf.validate.field).uint32.gt = 0];
+  optional uint32 tag_id = 3 [(buf.validate.field).uint32.gt = 0];
+  optional PostStatus status = 4 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  optional uint32 page = 5 [(buf.validate.field).uint32.gte = 1];
+  optional uint32 page_size = 6 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 100
+  }];
+}
+
+message ListPostsResponse {
+  repeated Post posts = 1;
+  uint32 total_count = 2;
+}
+
+message UpdatePostRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+  string title = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+  }];
+  string content = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 10000
+  }];
+  optional string author = 4 [(buf.validate.field).string.max_len = 255];
+  optional uint32 category_id = 5 [(buf.validate.field).uint32.gt = 0];
+  repeated uint32 tag_ids = 6 [(buf.validate.field).repeated = {
+    unique: true
+    items: {
+      uint32: {gt: 0}
+    }
+  }];
+  PostStatus status = 7 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}
+
+message UpdatePostResponse {
+  Post post = 1;
+}
+
+message DeletePostRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message DeletePostResponse {
+  bool success = 1;
+}
+
+message DeletePostBySlugRequest {
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 255
+  }];
+}
+
+message DeletePostBySlugResponse {
+  bool success = 1;
+}

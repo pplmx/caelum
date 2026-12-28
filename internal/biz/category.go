@@ -1,62 +1,118 @@
 package biz
 
-import "github.com/go-kratos/kratos/v2/log"
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
 
+// Category is the domain representation of a post category.
 type Category struct {
-	ID          uint
-	Name        string
-	Slug        string
-	Description string
-	Count       uint
+	ID        uint32
+	Name      string
+	Slug      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-// CategoryRepo defines the storage interface for category.
+// CategoryRepo defines storage operations for categories.
 type CategoryRepo interface {
-	SaveCategory(*Category) error
-	GetCategoryByID(uint) (*Category, error)
-	GetCategoryByName(string) (*Category, error)
-	GetAllCategories() ([]*Category, error)
-	DeleteCategory(uint) error
-	DeleteCategoryByName(string) error
+	CreateCategory(ctx context.Context, category *Category) (*Category, error)
+	UpdateCategory(ctx context.Context, category *Category) (*Category, error)
+	GetCategoryByID(ctx context.Context, id uint32) (*Category, error)
+	GetCategoryByName(ctx context.Context, name string) (*Category, error)
+	ListCategories(ctx context.Context, page, pageSize uint32) ([]*Category, uint32, error)
+	DeleteCategory(ctx context.Context, id uint32) error
 }
 
-// CategoryUseCase defines the use case for category.
+// CategoryUseCase defines the use case for categories.
 type CategoryUseCase struct {
-	log  *log.Helper
 	repo CategoryRepo
 }
 
 // NewCategoryUseCase creates a new CategoryUseCase.
-func NewCategoryUseCase(repo CategoryRepo, logger log.Logger) *CategoryUseCase {
-	return &CategoryUseCase{repo: repo, log: log.NewHelper(logger)}
+func NewCategoryUseCase(repo CategoryRepo) *CategoryUseCase {
+	return &CategoryUseCase{repo: repo}
 }
 
-// CreateCategory creates a new category.
-func (uc *CategoryUseCase) CreateCategory(c *Category) error {
-	return uc.repo.SaveCategory(c)
+// CreateCategory validates and creates a category.
+func (uc *CategoryUseCase) CreateCategory(ctx context.Context, c *Category) (*Category, error) {
+	if c == nil {
+		return nil, invalidf("category is required")
+	}
+	name := strings.TrimSpace(c.Name)
+	if err := requireText("name", name, 255); err != nil {
+		return nil, err
+	}
+	c.Name = name
+	if c.Slug == "" {
+		c.Slug = Slugify(name)
+	}
+
+	base := c.Slug
+	return withUniqueSlug(base, func(slug string) (*Category, error) {
+		c.Slug = slug
+		return uc.repo.CreateCategory(ctx, c)
+	}, func() (bool, error) {
+		return uc.nameTaken(ctx, name, 0)
+	})
 }
 
-// GetCategoryByID gets a category by its ID.
-func (uc *CategoryUseCase) GetCategoryByID(id uint) (*Category, error) {
-	return uc.repo.GetCategoryByID(id)
+// UpdateCategory validates and updates a category.
+func (uc *CategoryUseCase) UpdateCategory(ctx context.Context, c *Category) (*Category, error) {
+	if c == nil {
+		return nil, invalidf("category is required")
+	}
+	if c.ID == 0 {
+		return nil, invalidf("category id is required")
+	}
+	name := strings.TrimSpace(c.Name)
+	if err := requireText("name", name, 255); err != nil {
+		return nil, err
+	}
+	c.Name = name
+	if c.Slug == "" {
+		c.Slug = Slugify(name)
+	}
+
+	base := c.Slug
+	return withUniqueSlug(base, func(slug string) (*Category, error) {
+		c.Slug = slug
+		return uc.repo.UpdateCategory(ctx, c)
+	}, func() (bool, error) {
+		return uc.nameTaken(ctx, name, c.ID)
+	})
 }
 
-// GetCategoryByName gets a category by its name.
-func (uc *CategoryUseCase) GetCategoryByName(name string) (*Category, error) {
-	return uc.repo.GetCategoryByName(name)
+func (uc *CategoryUseCase) nameTaken(ctx context.Context, name string, ignoreID uint32) (bool, error) {
+	existing, err := uc.repo.GetCategoryByName(ctx, name)
+	if err == nil {
+		return existing.ID != ignoreID, nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return false, err
 }
 
-// GetAllCategories gets all categories.
-func (uc *CategoryUseCase) GetAllCategories() ([]*Category, error) {
-	return uc.repo.GetAllCategories()
+// GetCategoryByID returns a category by ID.
+func (uc *CategoryUseCase) GetCategoryByID(ctx context.Context, id uint32) (*Category, error) {
+	if id == 0 {
+		return nil, invalidf("category id is required")
+	}
+	return uc.repo.GetCategoryByID(ctx, id)
 }
 
-// DeleteCategory deletes a category by its ID.
-func (uc *CategoryUseCase) DeleteCategory(id uint) error {
-	return uc.repo.DeleteCategory(id)
+// ListCategories returns a paginated list of categories.
+func (uc *CategoryUseCase) ListCategories(ctx context.Context, page, pageSize uint32) ([]*Category, uint32, error) {
+	return uc.repo.ListCategories(ctx, NormalizePage(page), NormalizePageSize(pageSize))
 }
 
-// DeleteCategoryByName deletes a category by its name.
-func (uc *CategoryUseCase) DeleteCategoryByName(name string) error {
-	return uc.repo.DeleteCategoryByName(name)
+// DeleteCategory removes a category by ID.
+func (uc *CategoryUseCase) DeleteCategory(ctx context.Context, id uint32) error {
+	if id == 0 {
+		return invalidf("category id is required")
+	}
+	return uc.repo.DeleteCategory(ctx, id)
 }

@@ -3,7 +3,7 @@
 <!--
 Please make sure:
 - you have read the contributing guidelines:
-  https://github.com/pplmx/blog-go/blob/main/docs/CONTRIBUTING.md
+  https://github.com/pplmx/caelum/blob/main/CONTRIBUTING.md
 - you have updated the changelog (if needed):
-  https://github.com/pplmx/blog-go/blob/main/CHANGELOG.md
+  https://github.com/pplmx/caelum/blob/main/CHANGELOG.md
 -->

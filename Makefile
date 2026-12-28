@@ -1,40 +1,100 @@
-.PHONY: help wire gen image run build test
+.PHONY: help init tidy wire gen proto-tools proto proto-fmt proto-lint proto-check proto-gen fmt vet test lint vuln migrate image run build clean
 .DEFAULT_GOAL := help
 
-APP_NAME=blog-go
-APP_PATH=.
+APP_NAME=caelum
+APP_PATH=./cmd/caelum
+VERSION?=v1.0.0
+GOLANGCI_LINT_VERSION?=v2.16.0
+GOVULNCHECK_VERSION?=v1.11.0
+BUF_VERSION?=v1.76.0
+PROTOC_GEN_GO_HTTP_VERSION?=v3.0.0-20261226101433-1184bb6a4f0d
 
-# init
+GOBIN_DIR := $(shell go env GOPATH)/bin
+export PATH := $(GOBIN_DIR):$(PATH)
+
+# download module dependencies
 init:
-	@go install github.com/google/wire/cmd/wire@latest
+	@go mod download
 
-# wire init
+# tidy module dependencies
+tidy:
+	@go mod tidy
+
+# regenerate wire injectors
 wire:
-	@cd cmd; wire
+	@go tool wire ./cmd/caelum
 
-# gen, if wire_gen.go is not exist, run wire; if wire_gen.go is exist, run go generate
-gen:
-	@go generate ./...
+# generate protobuf and wire code
+gen: proto-gen wire
+
+# install protobuf tooling
+proto-tools:
+	@go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+	@go install github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@$(PROTOC_GEN_GO_HTTP_VERSION)
+
+# update deps, format, lint, and generate protobuf code
+proto:
+	@buf dep update
+	@buf format -w
+	@buf lint
+	@buf generate
+
+# format protobuf files
+proto-fmt:
+	@buf format -w
+
+# lint protobuf files
+proto-lint:
+	@buf lint
+
+# verify protobuf formatting and lint
+proto-check:
+	@buf format --diff --exit-code
+	@buf lint
+
+# generate protobuf code
+proto-gen:
+	@buf generate
+
+# format Go code
+fmt:
+	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) fmt
+
+# run go vet
+vet:
+	@go vet ./...
+
+# run tests with race detector and shuffled order
+test:
+	@go test -race -shuffle=on -count=1 ./...
+
+# run linter
+lint:
+	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
+
+# scan dependencies for known vulnerabilities
+vuln:
+	@go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# apply database migrations with the configured database
+migrate:
+	@go run $(APP_PATH) migrate
 
 # build image
 image:
-	@docker image build -t $(APP_NAME) .
+	@docker image build --build-arg VERSION=$(VERSION) -t $(APP_NAME) .
 
-# run
+# run the server
 run:
-	@go run $(APP_PATH)/main.go
+	@go run $(APP_PATH)
 
-# build
+# build the binary
 build:
-	@mkdir -p bin && go mod tidy && go build -trimpath -ldflags="-w -s" -o bin/ $(APP_PATH)
+	@mkdir -p bin && go build -trimpath -ldflags="-s -w -X github.com/pplmx/caelum/internal/app.Version=$(VERSION)" -o bin/$(APP_NAME) $(APP_PATH)
 
-# test
-test:
-	@go test -v ./...
-
-# update my own pb
-up:
-	@go get -u github.com/pplmx/pb/blog
+# remove build artifacts
+clean:
+	@rm -rf bin coverage.out
 
 # Show help
 help:

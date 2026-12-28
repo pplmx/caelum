@@ -3,47 +3,55 @@ name: Build and Push Docker Image
 on:
     push:
         tags:
-            - '^v[0-9]+\.[0-9]+\.[0-9]+.*$'
+            - 'v*'
+
+permissions:
+    contents: read
+    packages: write
 
 jobs:
     docker:
         runs-on: ubuntu-latest
         steps:
-            -   uses: actions/checkout@v5
+            -   uses: actions/checkout@v7
 
             -   name: Set up QEMU
-                uses: docker/setup-qemu-action@v3
+                uses: docker/setup-qemu-action@v4
 
             -   name: Set up Docker Buildx
-                uses: docker/setup-buildx-action@v3
+                uses: docker/setup-buildx-action@v4
 
             -   name: Login to GitHub Container Registry
-                uses: docker/login-action@v3
+                uses: docker/login-action@v4
                 with:
                     registry: ghcr.io
-                    username: ${{ github.repository_owner }}
+                    username: ${{ github.actor }}
                     password: ${{ secrets.GITHUB_TOKEN }}
 
-            -   name: Build and Export to Docker
-                uses: docker/build-push-action@v6
+            -   name: Build test image
+                uses: docker/build-push-action@v7
                 with:
                     context: .
                     load: true
-                    tags: |
-                        ghcr.io/pplmx/blog-go:latest
-                        ghcr.io/pplmx/blog-go:${GITHUB_REF_NAME:1}
+                    tags: caelum:smoke
+                    build-args: VERSION=${{ github.ref_name }}
+                    cache-from: type=gha
+                    cache-to: type=gha,mode=max
 
-            -   name: Test it before Push
-                run: |
-                    docker run --rm ghcr.io/pplmx/blog-go:latest
-                    docker run --rm ghcr.io/pplmx/blog-go:${GITHUB_REF_NAME:1}
+            -   name: Smoke test image
+                run: docker run --rm caelum:smoke --version
 
-            -   name: Build and Push
-                uses: docker/build-push-action@v6
+            -   name: Build and push
+                uses: docker/build-push-action@v7
                 with:
                     context: .
                     platforms: linux/amd64,linux/arm64
                     push: true
+                    provenance: mode=max
+                    sbom: true
+                    build-args: VERSION=${{ github.ref_name }}
                     tags: |
-                        ghcr.io/pplmx/blog-go:latest
-                        ghcr.io/pplmx/blog-go:${GITHUB_REF_NAME:1}
+                        ghcr.io/pplmx/caelum:latest
+                        ghcr.io/pplmx/caelum:${{ github.ref_name }}
+                    cache-from: type=gha
+                    cache-to: type=gha,mode=max

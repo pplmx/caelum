@@ -9,10 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- introduce cobra and viper
-- introduce fiber
-- introduce gorm
+- introduce Cobra and Viper with typed configuration loading and validation
+- introduce Kratos v3 HTTP and gRPC servers with protovalidate validation
+- introduce GORM with SQLite and PostgreSQL backends and structured query logging
+- implement post, category, tag, and comment APIs with list pagination
+- add post slug lookup/deletion, status management, and comment thread APIs
+- link posts to categories and tag sets, exposing resolved category and tags in post responses
+- enforce foreign keys, check constraints, and cascading deletes in the database schema
+- expose category and tag timestamps
+- add `GET /healthz` alongside the gRPC health service
+- add Buf configuration and Makefile targets for protobuf tooling
+- add structured `log/slog` logging with text/JSON formats and secret redaction
+- add architecture documentation, fuzz tests, `govulncheck`, and CI security checks
+- add request ID propagation, security headers, body limits, server timeouts, and readiness checks
+- add optional OpenTelemetry OTLP tracing with graceful shutdown
+- add configurable database pool settings and AutoMigrate toggle
+- add CI container build verification and SBOM/provenance attestations
+- add a `caelum migrate` subcommand and health checker port
 
 ### Changed
 
+- rename project from blog-go to Caelum (`github.com/pplmx/caelum`, `caelum` CLI, `CAELUM_*` env, `caelum.v1` proto namespace)
+- migrate the framework from Kratos v2 to Kratos v3
+- move the entry point to `cmd/caelum` and default config to `configs/config.yaml`
+- organize persistence under `internal/data` with models in `internal/data/model`
+- move application lifecycle wiring into `internal/app` and logging into `internal/logging`
+- move protobuf sources and generated Go code into `api/caelum/v1`
+- unify HTTP routes under `/api/v1` with plural resource names
+- return full resources from create, get, update, and list responses
+- make list pagination optional with explicit defaults and total counts
+- make post updates full replacements of mutable fields and relations while preserving slugs
+- filter post lists by author, category ID, tag ID, and status
+- expose slugs and timestamps on category and tag resources
+- restrict database drivers to canonical `sqlite` and `postgres` names
+- use a proto-aware JSON codec compatible with Kratos v3's separated JSON codecs
+- redact SQL string literals in structured database logs and use UTC timestamps
+- move domain invariants into use cases, centralize config defaults, and share pagination/slug helpers
+- keep Wire provider sets and readiness contracts inside their owning packages
+- return consistent JSON errors for unknown routes and unsupported methods
+- upgrade Go to 1.27 and dependencies to current releases
+- use a multi-stage distroless Docker image
+- expand CI with concurrency control, vet, shuffled race tests, and proto drift checks
+
 ### Fixed
+
+- enforce protobuf validation rules with protovalidate in both HTTP and gRPC
+- fix empty slug generation and preserve post slugs across updates
+- return not-found and conflict errors instead of panics or empty responses
+- migrate all models, keep SQLite connections consistent, and close the database on shutdown
+- store comment content as text to support the declared maximum length
+- remove soft-delete conflicts with unique name and slug constraints
+- fix the Compose file and Docker release workflow
+- reject incomplete post updates and map context cancellation/timeouts consistently
+
+### Removed
+
+- remove the external `github.com/pplmx/pb/blog` dependency
+- remove Kratos v2 and its contrib validation middleware dependency
+- remove the no-op tracing middleware from the Kratos v2 setup
+- remove legacy category/tag description and count columns and legacy driver aliases

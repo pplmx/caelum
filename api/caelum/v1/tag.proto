@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package caelum.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/pplmx/caelum/api/caelum/v1;caelumv1";
+
+message Tag {
+  uint32 id = 1;
+  string name = 2;
+  string slug = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+service TagService {
+  rpc CreateTag(CreateTagRequest) returns (CreateTagResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/tags"
+      body: "*"
+    };
+  }
+
+  rpc GetTag(GetTagRequest) returns (GetTagResponse) {
+    option (google.api.http) = {get: "/api/v1/tags/{id}"};
+  }
+
+  rpc ListTags(ListTagsRequest) returns (ListTagsResponse) {
+    option (google.api.http) = {get: "/api/v1/tags"};
+  }
+
+  rpc UpdateTag(UpdateTagRequest) returns (UpdateTagResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/tags/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteTag(DeleteTagRequest) returns (DeleteTagResponse) {
+    option (google.api.http) = {delete: "/api/v1/tags/{id}"};
+  }
+}
+
+message CreateTagRequest {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 255
+  }];
+}
+
+message CreateTagResponse {
+  Tag tag = 1;
+}
+
+message GetTagRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message GetTagResponse {
+  Tag tag = 1;
+}
+
+message ListTagsRequest {
+  optional uint32 page = 1 [(buf.validate.field).uint32.gte = 1];
+  optional uint32 page_size = 2 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 100
+  }];
+}
+
+message ListTagsResponse {
+  repeated Tag tags = 1;
+  uint32 total_count = 2;
+}
+
+message UpdateTagRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+  string name = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 255
+  }];
+}
+
+message UpdateTagResponse {
+  Tag tag = 1;
+}
+
+message DeleteTagRequest {
+  uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+}
+
+message DeleteTagResponse {
+  bool success = 1;
+}
