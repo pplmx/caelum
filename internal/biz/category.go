@@ -48,6 +48,11 @@ func (uc *CategoryUseCase) CreateCategory(ctx context.Context, c *Category) (*Ca
 	c.Name = name
 	if c.Slug == "" {
 		c.Slug = Slugify(name)
+	} else {
+		c.Slug = strings.TrimSpace(c.Slug)
+	}
+	if err := validateSlug(c.Slug); err != nil {
+		return nil, err
 	}
 
 	base := c.Slug
@@ -74,6 +79,11 @@ func (uc *CategoryUseCase) UpdateCategory(ctx context.Context, c *Category) (*Ca
 	c.Name = name
 	if c.Slug == "" {
 		c.Slug = Slugify(name)
+	} else {
+		c.Slug = strings.TrimSpace(c.Slug)
+	}
+	if err := validateSlug(c.Slug); err != nil {
+		return nil, err
 	}
 
 	base := c.Slug

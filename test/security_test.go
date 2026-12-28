@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRequestIDAndSecurityHeaders(t *testing.T) {
@@ -33,6 +34,7 @@ func TestRequestIDAndSecurityHeaders(t *testing.T) {
 		"X-Frame-Options":         "DENY",
 		"Referrer-Policy":         "no-referrer",
 		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+		"Cache-Control":           "no-store",
 	}
 	for key, want := range headers {
 		if got := resp.Header.Get(key); got != want {
@@ -102,6 +104,133 @@ func TestChunkedBodyLimit(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("chunked oversized body status = %d, want 413, body = %q", resp.StatusCode, body)
+	}
+}
+
+func TestRequestIDCoverage(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		body        string
+		contentType string
+	}{
+		{name: "bind path", method: http.MethodGet, path: "/api/v1/posts/not-an-id"},
+		{name: "bind body", method: http.MethodPost, path: "/api/v1/posts", body: "{", contentType: "application/json"},
+		{name: "not found", method: http.MethodGet, path: "/api/v1/missing"},
+		{name: "method not allowed", method: http.MethodDelete, path: "/api/v1/posts"},
+		{name: "healthz", method: http.MethodGet, path: "/healthz"},
+		{name: "readyz", method: http.MethodGet, path: "/readyz"},
+		{name: "metrics", method: http.MethodGet, path: "/metrics"},
+		{
+			name:        "body too large",
+			method:      http.MethodPost,
+			path:        "/api/v1/posts",
+			body:        `{"title":"x","content":"` + strings.Repeat("a", 1<<20+1) + `"}`,
+			contentType: "application/json",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body io.Reader
+			if tc.body != "" {
+				body = strings.NewReader(tc.body)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), tc.method, env.httpServer.URL+tc.path, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			resp, err := env.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if got := resp.Header.Get("X-Request-ID"); got == "" {
+				t.Fatalf("X-Request-ID missing for status %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestStrictSlashDisabledForMutations(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		env.httpServer.URL+"/api/v1/posts/",
+		strings.NewReader(`{"title":"Trailing","content":"body"}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST trailing slash status = %d, want 404", resp.StatusCode)
+	}
+	if resp.Header.Get("Location") != "" {
+		t.Fatalf("POST trailing slash Location = %q, want empty", resp.Header.Get("Location"))
+	}
+	status, body := env.request(http.MethodGet, "/api/v1/posts", nil)
+	if status != http.StatusOK || body["totalCount"] != float64(0) {
+		t.Fatalf("trailing-slash POST created a post: status=%d body=%v", status, body)
+	}
+}
+
+func TestUnsupportedAcceptFallsBackToJSON(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+
+	for _, tc := range []struct {
+		name       string
+		path       string
+		wantStatus int
+	}{
+		{name: "success", path: "/api/v1/posts", wantStatus: http.StatusOK},
+		{name: "error", path: "/api/v1/missing", wantStatus: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.httpServer.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept", "application/xml")
+			resp, err := env.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %q", resp.StatusCode, tc.wantStatus, raw)
+			}
+			if got := resp.Header.Get("Content-Type"); got != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+			if strings.HasPrefix(strings.TrimSpace(string(raw)), "<") {
+				t.Fatalf("response must be JSON, got %q", raw)
+			}
+		})
 	}
 }
 

@@ -3,30 +3,34 @@ package server
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"buf.build/go/protovalidate"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/middleware"
-	"github.com/go-kratos/kratos/v3/middleware/validate"
 	"github.com/go-kratos/kratos/v3/transport"
 	"github.com/pplmx/caelum/internal/reqctx"
 	"google.golang.org/protobuf/proto"
 )
 
-// validateProto validates protobuf requests using protovalidate rules.
+// validateProto validates protobuf requests using protovalidate rules and
+// reports the same INVALID_ARGUMENT taxonomy as domain validation.
 func validateProto() middleware.Middleware {
-	return validate.Validator(func(v any) error {
-		msg, ok := v.(proto.Message)
-		if !ok {
-			return nil
+	return func(handler middleware.Handler) middleware.Handler {
+		return func(ctx context.Context, req any) (any, error) {
+			if msg, ok := req.(proto.Message); ok {
+				if err := protovalidate.Validate(msg); err != nil {
+					return nil, kerrors.BadRequest("INVALID_ARGUMENT", err.Error()).WithCause(err)
+				}
+			}
+			return handler(ctx, req)
 		}
-		return protovalidate.Validate(msg)
-	})
+	}
 }
 
-// requestLogging records request metadata and errors without logging request
-// payloads, avoiding accidental exposure of post or comment content.
+// requestLogging captures service metadata for HTTP, where transport-level
+// observation logs every request, and logs completed gRPC requests directly.
 func requestLogging(logger *slog.Logger) middleware.Middleware {
 	if logger == nil {
 		logger = slog.Default()
@@ -42,32 +46,58 @@ func requestLogging(logger *slog.Logger) middleware.Middleware {
 
 			reply, err = handler(ctx, req)
 
-			code := kerrors.Code(err)
+			if state := requestStateFromContext(ctx); state != nil {
+				if operation != "" {
+					state.operation = operation
+				}
+				state.setError(err)
+				return reply, err
+			}
+
+			code := http.StatusOK
 			reason := "OK"
+			errorMessage := ""
 			if err != nil {
-				reason = kerrors.Reason(err)
+				info := safeErrorInfo(err)
+				code = info.code
+				reason = info.reason
+				errorMessage = info.message
 			}
-			attrs := []slog.Attr{
-				slog.String("kind", "server"),
-				slog.String("component", kind),
-				slog.String("operation", operation),
-				slog.Int("code", code),
-				slog.String("reason", reason),
-				slog.Float64("latency", time.Since(start).Seconds()),
-			}
-			attrs = append(attrs, reqctx.LogAttrs(ctx)...)
-			level := slog.LevelInfo
-			switch {
-			case code >= 500:
-				level = slog.LevelError
-			case code >= 400:
-				level = slog.LevelWarn
-			}
-			if err != nil {
-				attrs = append(attrs, slog.Any("error", err))
-			}
-			logger.LogAttrs(ctx, level, "server request", attrs...)
+			logServerRequest(ctx, logger, kind, operation, code, reason, errorMessage, time.Since(start))
 			return reply, err
 		}
 	}
+}
+
+func logServerRequest(
+	ctx context.Context,
+	logger *slog.Logger,
+	component, operation string,
+	code int,
+	reason, errorMessage string,
+	latency time.Duration,
+) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	attrs := []slog.Attr{
+		slog.String("kind", "server"),
+		slog.String("component", component),
+		slog.String("operation", operation),
+		slog.Int("code", code),
+		slog.String("reason", reason),
+		slog.Float64("latency", latency.Seconds()),
+	}
+	attrs = append(attrs, reqctx.LogAttrs(ctx)...)
+	level := slog.LevelInfo
+	switch {
+	case code >= http.StatusInternalServerError:
+		level = slog.LevelError
+	case code >= http.StatusBadRequest:
+		level = slog.LevelWarn
+	}
+	if errorMessage != "" {
+		attrs = append(attrs, slog.String("error", errorMessage))
+	}
+	logger.LogAttrs(ctx, level, "server request", attrs...)
 }

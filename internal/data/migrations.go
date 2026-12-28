@@ -7,6 +7,7 @@ import (
 	"io/fs"
 
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 	"gorm.io/gorm"
 )
 
@@ -39,13 +40,21 @@ func migrate(ctx context.Context, db *gorm.DB, driver string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("load %s migrations: %w", driver, err)
 	}
-	provider, err := goose.NewProvider(
-		dialect,
-		sqlDB,
-		migrations,
+	opts := []goose.ProviderOption{
 		goose.WithDisableGlobalRegistry(true),
 		goose.WithLogger(goose.NopLogger()),
-	)
+	}
+	if driver == "postgres" {
+		locker, lockerErr := lock.NewPostgresSessionLocker(
+			lock.WithLockTimeout(1, 300),
+			lock.WithUnlockTimeout(1, 60),
+		)
+		if lockerErr != nil {
+			return 0, fmt.Errorf("create postgres migration locker: %w", lockerErr)
+		}
+		opts = append(opts, goose.WithSessionLocker(locker))
+	}
+	provider, err := goose.NewProvider(dialect, sqlDB, migrations, opts...)
 	if err != nil {
 		return 0, fmt.Errorf("create migration provider: %w", err)
 	}

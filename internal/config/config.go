@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -38,24 +40,27 @@ type DBConfig struct {
 	ConnMaxIdleTime time.Duration `mapstructure:"conn_max_idle_time"`
 }
 
-// WithDefaults returns a copy with zero-valued operational fields replaced by defaults.
+// WithDefaults returns a copy with unset operational fields replaced by
+// defaults. Negative values are preserved so validation can reject them.
+// Ambiguous boolean and ratio defaults are provided by Default and Load.
 func (c DBConfig) WithDefaults() DBConfig {
+	c.Driver = strings.ToLower(strings.TrimSpace(c.Driver))
 	if c.Driver == "" {
 		c.Driver = "sqlite"
 	}
-	if c.DSN == "" {
+	if c.DSN == "" && c.Driver == "sqlite" {
 		c.DSN = "caelum.db"
 	}
-	if c.MaxOpenConns <= 0 {
+	if c.MaxOpenConns == 0 {
 		c.MaxOpenConns = 25
 	}
-	if c.MaxIdleConns < 0 {
-		c.MaxIdleConns = 0
+	if c.MaxIdleConns > 0 && c.MaxOpenConns > 0 && c.MaxIdleConns > c.MaxOpenConns {
+		c.MaxIdleConns = c.MaxOpenConns
 	}
-	if c.ConnMaxLifetime <= 0 {
+	if c.ConnMaxLifetime == 0 {
 		c.ConnMaxLifetime = 5 * time.Minute
 	}
-	if c.ConnMaxIdleTime <= 0 {
+	if c.ConnMaxIdleTime == 0 {
 		c.ConnMaxIdleTime = time.Minute
 	}
 	return c
@@ -72,27 +77,29 @@ type HTTPConfig struct {
 	MaxBodyBytes      int64         `mapstructure:"max_body_bytes"`
 }
 
-// WithDefaults returns a copy with zero-valued fields replaced by defaults.
+// WithDefaults returns a copy with unset fields replaced by defaults.
+// Negative values are preserved so validation can reject them.
 func (c HTTPConfig) WithDefaults() HTTPConfig {
+	c.Addr = strings.TrimSpace(c.Addr)
 	if c.Addr == "" {
 		c.Addr = ":8080"
 	}
-	if c.Timeout <= 0 {
+	if c.Timeout == 0 {
 		c.Timeout = 5 * time.Second
 	}
-	if c.ReadHeaderTimeout <= 0 {
+	if c.ReadHeaderTimeout == 0 {
 		c.ReadHeaderTimeout = 5 * time.Second
 	}
-	if c.ReadTimeout <= 0 {
+	if c.ReadTimeout == 0 {
 		c.ReadTimeout = 15 * time.Second
 	}
-	if c.WriteTimeout <= 0 {
+	if c.WriteTimeout == 0 {
 		c.WriteTimeout = 15 * time.Second
 	}
-	if c.IdleTimeout <= 0 {
+	if c.IdleTimeout == 0 {
 		c.IdleTimeout = 60 * time.Second
 	}
-	if c.MaxBodyBytes <= 0 {
+	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = 1 << 20
 	}
 	return c
@@ -105,12 +112,14 @@ type GRPCConfig struct {
 	Reflection bool          `mapstructure:"reflection"`
 }
 
-// WithDefaults returns a copy with zero-valued fields replaced by defaults.
+// WithDefaults returns a copy with unset fields replaced by defaults.
+// Negative values are preserved so validation can reject them.
 func (c GRPCConfig) WithDefaults() GRPCConfig {
+	c.Addr = strings.TrimSpace(c.Addr)
 	if c.Addr == "" {
 		c.Addr = ":9000"
 	}
-	if c.Timeout <= 0 {
+	if c.Timeout == 0 {
 		c.Timeout = 5 * time.Second
 	}
 	return c
@@ -158,7 +167,9 @@ func (c TracingConfig) WithDefaults() TracingConfig {
 	return c
 }
 
-// WithDefaults returns a copy with zero-valued fields replaced by defaults.
+// WithDefaults returns a copy with unset unambiguous fields replaced by
+// defaults. Boolean and sample-ratio defaults are applied by Default and Load
+// because zero values may be explicitly configured.
 func (c Config) WithDefaults() Config {
 	c.DB = c.DB.WithDefaults()
 	c.HTTP = c.HTTP.WithDefaults()
@@ -168,7 +179,17 @@ func (c Config) WithDefaults() Config {
 	return c
 }
 
-func defaultConfig() Config {
+// Validate normalizes a copy of the configuration and runs the same validation
+// used by Load.
+func (c Config) Validate() error {
+	c.DB.Driver = strings.ToLower(strings.TrimSpace(c.DB.Driver))
+	normalize(&c)
+	return validate(&c)
+}
+
+// Default returns the complete documented default configuration. It is used by
+// Load and can seed programmatic configurations without bypassing defaults.
+func Default() Config {
 	cfg := Config{}.WithDefaults()
 	cfg.DB.AutoMigrate = true
 	cfg.DB.MaxIdleConns = 5
@@ -206,8 +227,11 @@ func Load(path string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.UnmarshalExact(&cfg); err != nil {
+	if err := v.UnmarshalExact(&cfg, viper.DecodeHook(durationDecodeHook)); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
+	}
+	if !dsnWasConfigured(v) && strings.EqualFold(strings.TrimSpace(cfg.DB.Driver), "postgres") {
+		cfg.DB.DSN = ""
 	}
 	normalize(&cfg)
 	if err := validate(&cfg); err != nil {
@@ -216,8 +240,30 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+func durationDecodeHook(_ reflect.Type, to reflect.Type, data any) (any, error) {
+	if to != reflect.TypeFor[time.Duration]() {
+		return data, nil
+	}
+	if value, ok := data.(time.Duration); ok {
+		return value, nil
+	}
+	raw, ok := data.(string)
+	if !ok {
+		return nil, fmt.Errorf(
+			"invalid duration %v (%T): use a string with units such as 5s",
+			data,
+			data,
+		)
+	}
+	duration, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid duration %q: must include a unit such as 5s", raw)
+	}
+	return duration, nil
+}
+
 func setDefaults(v *viper.Viper) {
-	d := defaultConfig()
+	d := Default()
 	v.SetDefault("db.driver", d.DB.Driver)
 	v.SetDefault("db.dsn", d.DB.DSN)
 	v.SetDefault("db.auto_migrate", d.DB.AutoMigrate)
@@ -251,6 +297,16 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("tracing.sample_ratio", d.Tracing.SampleRatio)
 }
 
+func dsnWasConfigured(v *viper.Viper) bool {
+	if v.InConfig("db.dsn") {
+		return true
+	}
+	if raw, ok := os.LookupEnv(envPrefix + "_DB_DSN"); ok && strings.TrimSpace(raw) != "" {
+		return true
+	}
+	return false
+}
+
 func normalize(cfg *Config) {
 	cfg.DB.Driver = strings.ToLower(strings.TrimSpace(cfg.DB.Driver))
 	*cfg = cfg.WithDefaults()
@@ -262,12 +318,34 @@ func validate(cfg *Config) error {
 	default:
 		return fmt.Errorf("invalid db.driver %q: must be sqlite or postgres", cfg.DB.Driver)
 	}
+	if strings.TrimSpace(cfg.DB.DSN) == "" {
+		return fmt.Errorf("db.dsn is required for driver %s", cfg.DB.Driver)
+	}
+	if cfg.DB.MaxOpenConns <= 0 {
+		return fmt.Errorf("db.max_open_conns must be positive, got %d", cfg.DB.MaxOpenConns)
+	}
+	if cfg.DB.MaxIdleConns < 0 {
+		return fmt.Errorf("db.max_idle_conns must not be negative, got %d", cfg.DB.MaxIdleConns)
+	}
 	if cfg.DB.MaxIdleConns > cfg.DB.MaxOpenConns {
 		return fmt.Errorf(
 			"db.max_idle_conns (%d) must not exceed db.max_open_conns (%d)",
 			cfg.DB.MaxIdleConns,
 			cfg.DB.MaxOpenConns,
 		)
+	}
+	if cfg.DB.ConnMaxLifetime <= 0 {
+		return fmt.Errorf("db.conn_max_lifetime must be positive, got %s", cfg.DB.ConnMaxLifetime)
+	}
+	if cfg.DB.ConnMaxIdleTime <= 0 {
+		return fmt.Errorf("db.conn_max_idle_time must be positive, got %s", cfg.DB.ConnMaxIdleTime)
+	}
+
+	if err := validateHTTPServerConfig(cfg.HTTP); err != nil {
+		return err
+	}
+	if err := validateGRPCServerConfig(cfg.GRPC); err != nil {
+		return err
 	}
 
 	switch cfg.Log.Level {
@@ -286,6 +364,41 @@ func validate(cfg *Config) error {
 			"invalid tracing.sample_ratio %v: must be between 0 and 1",
 			cfg.Tracing.SampleRatio,
 		)
+	}
+	return nil
+}
+
+func validateHTTPServerConfig(cfg HTTPConfig) error {
+	durations := []struct {
+		name  string
+		value time.Duration
+	}{
+		{name: "http.timeout", value: cfg.Timeout},
+		{name: "http.read_header_timeout", value: cfg.ReadHeaderTimeout},
+		{name: "http.read_timeout", value: cfg.ReadTimeout},
+		{name: "http.write_timeout", value: cfg.WriteTimeout},
+		{name: "http.idle_timeout", value: cfg.IdleTimeout},
+	}
+	for _, item := range durations {
+		if item.value <= 0 {
+			return fmt.Errorf("%s must be positive, got %s", item.name, item.value)
+		}
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		return fmt.Errorf("http.max_body_bytes must be positive, got %d", cfg.MaxBodyBytes)
+	}
+	if cfg.Addr == "" {
+		return errors.New("http.addr is required")
+	}
+	return nil
+}
+
+func validateGRPCServerConfig(cfg GRPCConfig) error {
+	if cfg.Timeout <= 0 {
+		return fmt.Errorf("grpc.timeout must be positive, got %s", cfg.Timeout)
+	}
+	if cfg.Addr == "" {
+		return errors.New("grpc.addr is required")
 	}
 	return nil
 }

@@ -2,8 +2,8 @@ services:
   caelum:
     build: .
     ports:
-      - "8080:8080"
-      - "9000:9000"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9000:9000"
     volumes:
       - caelum-data:/data
 

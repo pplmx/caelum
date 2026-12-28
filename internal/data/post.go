@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/pplmx/caelum/internal/biz"
@@ -59,6 +60,18 @@ func (r *postRepository) UpdatePost(ctx context.Context, id uint32, post *biz.Po
 
 func (r *postRepository) GetPostByID(ctx context.Context, id uint32) (*biz.Post, error) {
 	return r.getPost(ctx, r.db, id)
+}
+
+func (r *postRepository) PostExists(ctx context.Context, id uint32) (bool, error) {
+	var m model.Post
+	err := r.db.WithContext(ctx).Select("id").First(&m, id).Error
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return false, translateError(err)
 }
 
 func (r *postRepository) GetPostBySlug(ctx context.Context, slug string) (*biz.Post, error) {
@@ -119,25 +132,41 @@ func (r *postRepository) ListPosts(ctx context.Context, opts *biz.ListOptions) (
 }
 
 func (r *postRepository) DeletePost(ctx context.Context, id uint32) error {
-	result := r.db.WithContext(ctx).Delete(&model.Post{}, id)
-	if result.Error != nil {
-		return translateError(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return biz.ErrNotFound
-	}
-	return nil
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := deleteCommentsForPost(tx, id); err != nil {
+			return err
+		}
+		result := tx.Delete(&model.Post{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	return translateError(err)
 }
 
 func (r *postRepository) DeletePostBySlug(ctx context.Context, slug string) error {
-	result := r.db.WithContext(ctx).Where("slug = ?", slug).Delete(&model.Post{})
-	if result.Error != nil {
-		return translateError(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return biz.ErrNotFound
-	}
-	return nil
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var m model.Post
+		if err := tx.Select("id").Where("slug = ?", slug).First(&m).Error; err != nil {
+			return err
+		}
+		if err := deleteCommentsForPost(tx, m.ID); err != nil {
+			return err
+		}
+		result := tx.Delete(&model.Post{}, m.ID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	return translateError(err)
 }
 
 func (r *postRepository) getPost(ctx context.Context, db *gorm.DB, id uint32) (*biz.Post, error) {
@@ -197,16 +226,14 @@ func replacePostTags(tx *gorm.DB, postID uint32, tags []*biz.Tag) error {
 	if err := tx.Exec("DELETE FROM post_tags WHERE post_id = ?", postID).Error; err != nil {
 		return err
 	}
-	for _, tag := range tags {
-		if err := tx.Exec(
-			"INSERT INTO post_tags (post_id, tag_id) VALUES (?, ?)",
-			postID,
-			tag.ID,
-		).Error; err != nil {
-			return err
-		}
+	if len(tags) == 0 {
+		return nil
 	}
-	return nil
+	links := make([]model.PostTag, len(tags))
+	for i, tag := range tags {
+		links[i] = model.PostTag{PostID: postID, TagID: tag.ID}
+	}
+	return tx.Create(&links).Error
 }
 
 func postToModel(post *biz.Post) *model.Post {

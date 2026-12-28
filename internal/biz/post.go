@@ -19,6 +19,9 @@ const (
 	PostStatusArchived PostStatus = "archived"
 )
 
+// MaxPostTags is the maximum number of tags a post may reference.
+const MaxPostTags = 100
+
 // Valid reports whether the status is one of the supported post states.
 func (s PostStatus) Valid() bool {
 	switch s {
@@ -59,6 +62,7 @@ type PostRepo interface {
 	CreatePost(ctx context.Context, post *Post) (*Post, error)
 	UpdatePost(ctx context.Context, id uint32, post *Post) (*Post, error)
 	GetPostByID(ctx context.Context, id uint32) (*Post, error)
+	PostExists(ctx context.Context, id uint32) (bool, error)
 	GetPostBySlug(ctx context.Context, slug string) (*Post, error)
 	ListPosts(ctx context.Context, opts *ListOptions) ([]*Post, uint32, error)
 	DeletePost(ctx context.Context, id uint32) error
@@ -166,6 +170,9 @@ func (uc *PostUseCase) resolveTags(ctx context.Context, ids []uint32) ([]*Tag, e
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	if len(ids) > MaxPostTags {
+		return nil, invalidf("at most %d tags are allowed", MaxPostTags)
+	}
 
 	unique := make([]uint32, 0, len(ids))
 	seen := make(map[uint32]struct{}, len(ids))
@@ -213,6 +220,9 @@ func (uc *PostUseCase) GetBySlug(ctx context.Context, slug string) (*Post, error
 	if strings.TrimSpace(slug) == "" {
 		return nil, invalidf("slug is required")
 	}
+	if err := checkMaxRunes("slug", slug, 255); err != nil {
+		return nil, err
+	}
 	return uc.repo.GetPostBySlug(ctx, slug)
 }
 
@@ -221,6 +231,14 @@ func (uc *PostUseCase) List(ctx context.Context, opts *ListOptions) ([]*Post, ui
 	normalized := &ListOptions{}
 	if opts != nil {
 		*normalized = *opts
+	}
+	if normalized.Author != "" {
+		if err := checkMaxRunes("author", normalized.Author, 255); err != nil {
+			return nil, 0, err
+		}
+	}
+	if normalized.Status != "" && !normalized.Status.Valid() {
+		return nil, 0, invalidf("invalid post status %q", normalized.Status)
 	}
 	normalized.Page = NormalizePage(normalized.Page)
 	normalized.PageSize = NormalizePageSize(normalized.PageSize)
@@ -239,6 +257,9 @@ func (uc *PostUseCase) Delete(ctx context.Context, id uint32) error {
 func (uc *PostUseCase) DeleteBySlug(ctx context.Context, slug string) error {
 	if strings.TrimSpace(slug) == "" {
 		return invalidf("slug is required")
+	}
+	if err := checkMaxRunes("slug", slug, 255); err != nil {
+		return err
 	}
 	return uc.repo.DeletePostBySlug(ctx, slug)
 }

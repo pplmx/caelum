@@ -4,9 +4,7 @@ package server
 import (
 	"log/slog"
 
-	oteltracing "github.com/go-kratos/kratos/contrib/otel/v3/tracing"
 	kmiddleware "github.com/go-kratos/kratos/v3/middleware"
-	"github.com/go-kratos/kratos/v3/middleware/recovery"
 	khttp "github.com/go-kratos/kratos/v3/transport/http"
 	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
 	"github.com/pplmx/caelum/internal/config"
@@ -32,26 +30,42 @@ func NewHTTPServer(
 	}
 	httpCfg = httpCfg.WithDefaults()
 
-	middlewares := []kmiddleware.Middleware{requestID()}
-	if cfg != nil && cfg.Tracing.Enabled {
-		middlewares = append(middlewares, oteltracing.Server(oteltracing.WithTracerName("caelum")))
-	}
+	tracingEnabled := cfg != nil && cfg.Tracing.Enabled
 	metricsEnabled := cfg != nil && cfg.Metrics.Enabled && metricsRegistry != nil
-	if metricsEnabled {
-		middlewares = append(middlewares, metricsRegistry.Middleware())
+	readTimeout := httpCfg.ReadTimeout
+	if httpCfg.Timeout > 0 && (readTimeout <= 0 || httpCfg.Timeout < readTimeout) {
+		readTimeout = httpCfg.Timeout
 	}
-	middlewares = append(middlewares,
+
+	middlewares := []kmiddleware.Middleware{
 		requestLogging(logger),
-		recovery.Recovery(recovery.WithLogger(logger)),
+		recoveryMiddleware(logger),
 		validateProto(),
-	)
+	}
+	observation := httpObservationFilter{
+		logger:         logger,
+		metrics:        metricsRegistry,
+		metricsEnabled: metricsEnabled,
+		tracingEnabled: tracingEnabled,
+		readTimeout:    readTimeout,
+	}
 	opts := []khttp.ServerOption{
-		khttp.Filter(securityHeaders, requestBodyLimit(httpCfg.MaxBodyBytes)),
+		khttp.Filter(
+			securityHeaders,
+			requestIDFilter,
+			observation.Apply,
+			httpRecoveryFilter(logger),
+			requestBodyLimit(httpCfg.MaxBodyBytes),
+		),
 		khttp.Middleware(middlewares...),
+		khttp.RequestDecoder(requestDecoder),
+		khttp.ResponseEncoder(responseEncoder),
+		khttp.ErrorEncoder(errorEncoder),
 		khttp.NotFoundHandler(notFoundHandler()),
 		khttp.MethodNotAllowedHandler(methodNotAllowedHandler()),
 		khttp.Address(httpCfg.Addr),
 		khttp.Timeout(httpCfg.Timeout),
+		khttp.StrictSlash(false),
 	}
 
 	srv := khttp.NewServer(opts...)

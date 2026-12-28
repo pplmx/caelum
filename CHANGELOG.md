@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - add Prometheus `/metrics` endpoint and HTTP/gRPC request metrics middleware
 - add PostgreSQL integration test suite and CI database service
 - add startup database ping, SQLite WAL journaling, and query-aligned indexes
+- add comment thread pagination, comment depth limits, and write-only email
+  handling
+- add legacy AutoMigrate schema adoption, PostgreSQL migration session locking,
+  and Markdown linting with rumdl
 
 ### Changed
 
@@ -53,12 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - return consistent JSON errors for unknown routes and unsupported methods
 - upgrade Go to 1.27 and dependencies to current releases
 - use a multi-stage distroless Docker image
-- expand CI with concurrency control, vet, shuffled race tests, proto drift checks, formatting, module tidiness, and PostgreSQL integration tests
+- expand CI with concurrency control, vet, shuffled race tests, proto drift
+  checks, formatting, module tidiness, and PostgreSQL integration tests
 - make category and tag updates single-statement atomic updates
 - reject unknown configuration keys during decoding
 - handle chunked oversized request bodies as HTTP 413
 - redact cookies and API keys in structured logs and add a restrictive Content-Security-Policy header
 - update README and architecture documentation for migrations, metrics, and PostgreSQL testing
+- move HTTP request ID, metrics, tracing, and access logging to filters so bind
+  errors, routing errors, probes, and body-limit failures are covered
+- switch request body limiting to a single streaming read with a bounded decode
+  deadline and reject unsupported response media types via JSON fallback
+- disable StrictSlash redirects, block gRPC Channelz admin services, and back
+  gRPC health with database readiness
+- remove dead GORM schema tags and keep schema ownership in SQL migrations
+- add Markdown CI checks and document unitless duration rejection, pool
+  clamping, and PostgreSQL DSN requirements
 
 ### Fixed
 
@@ -71,6 +85,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix the Compose file and Docker release workflow
 - reject incomplete post updates and map context cancellation/timeouts consistently
 - use a database health ping at startup instead of failing lazily on the first query
+- keep GORM SQL parameters out of logs so SQLite double-quoted literals cannot
+  leak user content
+- reject invalid UTF-8, NUL bytes, invalid emails/websites, and over 100 post
+  tags consistently across transports and databases
+- cap comment nesting and delete comment subtrees leaf-to-root so deep threads
+  cannot exceed SQLite trigger depth
+- serialize PostgreSQL migrations and adopt legacy AutoMigrate databases with
+  idempotent baseline migrations and missing-constraint reconciliation
+- report gRPC conflict errors as AlreadyExists and sanitize request logs,
+  panic recovery, HTTP tracing, and gRPC telemetry
+- fix config defaults/test drift, duration parsing without units, negative
+  value handling, implicit SQLite DSN on PostgreSQL, and metrics default tests
+- remove comment emails from public responses and always send
+  `Cache-Control: no-store`
+- no longer log request payloads or internal error causes during panic recovery
+  and request processing
 
 ### Removed
 

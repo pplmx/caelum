@@ -1,4 +1,4 @@
-.PHONY: help init tidy wire gen proto-tools proto proto-fmt proto-lint proto-check proto-gen fmt vet test lint vuln migrate image run build clean
+.PHONY: help init tidy wire gen proto-tools proto proto-fmt proto-lint proto-check proto-breaking proto-gen fmt vet test lint md-check md-fmt vuln migrate image run build clean
 .DEFAULT_GOAL := help
 
 APP_NAME=caelum
@@ -52,6 +52,10 @@ proto-check:
 	@buf format --diff --exit-code
 	@buf lint
 
+# check protobuf compatibility against main
+proto-breaking:
+	@buf breaking --against '.git#branch=main'
+
 # generate protobuf code
 proto-gen:
 	@buf generate
@@ -71,6 +75,14 @@ test:
 # run linter
 lint:
 	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
+
+# lint Markdown files
+md-check:
+	@rumdl check .
+
+# format Markdown files
+md-fmt:
+	@rumdl fmt .
 
 # scan dependencies for known vulnerabilities
 vuln:

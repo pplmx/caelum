@@ -25,13 +25,15 @@ const (
 )
 
 type Comment struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	PostId        uint32                 `protobuf:"varint,2,opt,name=post_id,json=postId,proto3" json:"post_id,omitempty"`
-	ParentId      *uint32                `protobuf:"varint,3,opt,name=parent_id,json=parentId,proto3,oneof" json:"parent_id,omitempty"`
-	Content       string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
-	Rating        int32                  `protobuf:"varint,5,opt,name=rating,proto3" json:"rating,omitempty"`
-	Nickname      *string                `protobuf:"bytes,6,opt,name=nickname,proto3,oneof" json:"nickname,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	PostId   uint32                 `protobuf:"varint,2,opt,name=post_id,json=postId,proto3" json:"post_id,omitempty"`
+	ParentId *uint32                `protobuf:"varint,3,opt,name=parent_id,json=parentId,proto3,oneof" json:"parent_id,omitempty"`
+	Content  string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	Rating   int32                  `protobuf:"varint,5,opt,name=rating,proto3" json:"rating,omitempty"`
+	Nickname *string                `protobuf:"bytes,6,opt,name=nickname,proto3,oneof" json:"nickname,omitempty"`
+	// Email is write-only: it is accepted on create and stored for moderation,
+	// but is never returned in API responses.
 	Email         *string                `protobuf:"bytes,7,opt,name=email,proto3,oneof" json:"email,omitempty"`
 	Website       *string                `protobuf:"bytes,8,opt,name=website,proto3,oneof" json:"website,omitempty"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -279,6 +281,8 @@ func (x *CreateCommentResponse) GetComment() *Comment {
 type GetCommentThreadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Page          *uint32                `protobuf:"varint,2,opt,name=page,proto3,oneof" json:"page,omitempty"`
+	PageSize      *uint32                `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -320,9 +324,24 @@ func (x *GetCommentThreadRequest) GetId() uint32 {
 	return 0
 }
 
+func (x *GetCommentThreadRequest) GetPage() uint32 {
+	if x != nil && x.Page != nil {
+		return *x.Page
+	}
+	return 0
+}
+
+func (x *GetCommentThreadRequest) GetPageSize() uint32 {
+	if x != nil && x.PageSize != nil {
+		return *x.PageSize
+	}
+	return 0
+}
+
 type GetCommentThreadResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Comments      []*Comment             `protobuf:"bytes,1,rep,name=comments,proto3" json:"comments,omitempty"`
+	TotalCount    uint32                 `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -362,6 +381,13 @@ func (x *GetCommentThreadResponse) GetComments() []*Comment {
 		return x.Comments
 	}
 	return nil
+}
+
+func (x *GetCommentThreadResponse) GetTotalCount() uint32 {
+	if x != nil {
+		return x.TotalCount
+	}
+	return 0
 }
 
 type ListPostCommentsRequest struct {
@@ -606,11 +632,18 @@ const file_caelum_v1_comment_proto_rawDesc = "" +
 	"\n" +
 	"\b_website\"E\n" +
 	"\x15CreateCommentResponse\x12,\n" +
-	"\acomment\x18\x01 \x01(\v2\x12.caelum.v1.CommentR\acomment\"2\n" +
+	"\acomment\x18\x01 \x01(\v2\x12.caelum.v1.CommentR\acomment\"\x98\x01\n" +
 	"\x17GetCommentThreadRequest\x12\x17\n" +
-	"\x02id\x18\x01 \x01(\rB\a\xbaH\x04*\x02 \x00R\x02id\"J\n" +
+	"\x02id\x18\x01 \x01(\rB\a\xbaH\x04*\x02 \x00R\x02id\x12 \n" +
+	"\x04page\x18\x02 \x01(\rB\a\xbaH\x04*\x02(\x01H\x00R\x04page\x88\x01\x01\x12+\n" +
+	"\tpage_size\x18\x03 \x01(\rB\t\xbaH\x06*\x04\x18d(\x01H\x01R\bpageSize\x88\x01\x01B\a\n" +
+	"\x05_pageB\f\n" +
+	"\n" +
+	"_page_size\"k\n" +
 	"\x18GetCommentThreadResponse\x12.\n" +
-	"\bcomments\x18\x01 \x03(\v2\x12.caelum.v1.CommentR\bcomments\"\xa1\x01\n" +
+	"\bcomments\x18\x01 \x03(\v2\x12.caelum.v1.CommentR\bcomments\x12\x1f\n" +
+	"\vtotal_count\x18\x02 \x01(\rR\n" +
+	"totalCount\"\xa1\x01\n" +
 	"\x17ListPostCommentsRequest\x12 \n" +
 	"\apost_id\x18\x01 \x01(\rB\a\xbaH\x04*\x02 \x00R\x06postId\x12 \n" +
 	"\x04page\x18\x02 \x01(\rB\a\xbaH\x04*\x02(\x01H\x00R\x04page\x88\x01\x01\x12+\n" +
@@ -685,6 +718,7 @@ func file_caelum_v1_comment_proto_init() {
 	}
 	file_caelum_v1_comment_proto_msgTypes[0].OneofWrappers = []any{}
 	file_caelum_v1_comment_proto_msgTypes[1].OneofWrappers = []any{}
+	file_caelum_v1_comment_proto_msgTypes[3].OneofWrappers = []any{}
 	file_caelum_v1_comment_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

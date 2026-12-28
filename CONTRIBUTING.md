@@ -66,5 +66,8 @@ details in `internal/data`, and transport concerns in `internal/server` and
 - `make proto-tools` installs Buf and the Kratos HTTP protobuf plugin.
 - `make proto` updates dependencies, formats, lints, and regenerates `api/caelum/v1`.
 - `make proto-check` verifies protobuf formatting and lint rules.
+- `make proto-breaking` checks protobuf compatibility against `main`.
+- `make md-check` runs rumdl over repository Markdown files.
+- `make md-fmt` formats Markdown files with rumdl.
 - `make wire` regenerates the Wire injectors after provider changes.
 - `make build` builds `bin/caelum` from `cmd/caelum`.

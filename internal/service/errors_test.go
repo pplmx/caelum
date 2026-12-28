@@ -8,6 +8,8 @@ import (
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/pplmx/caelum/internal/biz"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestMapError(t *testing.T) {
@@ -44,6 +46,9 @@ func TestMapError(t *testing.T) {
 			}
 			if !errors.Is(mapped, tt.err) {
 				t.Fatalf("mapped error %v does not preserve cause %v", mapped, tt.err)
+			}
+			if tt.reason == "CONFLICT" && status.Code(mapped) != codes.AlreadyExists {
+				t.Fatalf("conflict gRPC code = %v, want AlreadyExists", status.Code(mapped))
 			}
 		})
 	}

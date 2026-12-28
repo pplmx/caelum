@@ -2,6 +2,7 @@ package test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ import (
 	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/server"
 	"github.com/pplmx/caelum/internal/service"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -51,7 +54,15 @@ func newTestEnv(t *testing.T) *testEnv {
 
 func newTestEnvWithConfig(t *testing.T, mutate func(*config.Config)) *testEnv {
 	t.Helper()
-	logger := slog.New(slog.DiscardHandler)
+	return newTestEnvWithLogger(t, slog.New(slog.DiscardHandler), mutate)
+}
+
+func newTestEnvWithLogger(
+	t *testing.T,
+	logger *slog.Logger,
+	mutate func(*config.Config),
+) *testEnv {
+	t.Helper()
 	cfg := newTestConfig(t)
 	if mutate != nil {
 		mutate(cfg)
@@ -77,10 +88,11 @@ func newTestEnvWithConfig(t *testing.T, mutate func(*config.Config)) *testEnv {
 	commentSvc := service.NewCommentService(commentUC)
 
 	metricsRegistry := metrics.New()
+	checker := data.NewDBChecker(gormDB)
 	httpSrv := server.NewHTTPServer(
 		cfg,
 		logger,
-		data.NewDBChecker(gormDB),
+		checker,
 		metricsRegistry,
 		categorySvc,
 		commentSvc,
@@ -89,7 +101,16 @@ func newTestEnvWithConfig(t *testing.T, mutate func(*config.Config)) *testEnv {
 	)
 	ts := httptest.NewServer(httpSrv)
 	t.Cleanup(ts.Close)
-	grpcSrv := server.NewGRPCServer(cfg, logger, metricsRegistry, categorySvc, commentSvc, postSvc, tagSvc)
+	grpcSrv := server.NewGRPCServer(
+		cfg,
+		logger,
+		checker,
+		metricsRegistry,
+		categorySvc,
+		commentSvc,
+		postSvc,
+		tagSvc,
+	)
 
 	return &testEnv{
 		t:          t,
@@ -111,15 +132,13 @@ func newTestConfig(t *testing.T) *config.Config {
 	}
 
 	dsnName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	return &config.Config{
-		DB: config.DBConfig{
-			Driver:      "sqlite",
-			DSN:         fmt.Sprintf("file:%s?mode=memory&cache=shared", dsnName),
-			AutoMigrate: true,
-		},
-		HTTP: config.HTTPConfig{Addr: ":0", Timeout: 5 * time.Second},
-		GRPC: config.GRPCConfig{Addr: ":0", Timeout: 5 * time.Second},
-	}
+	cfg := config.Default()
+	cfg.DB.Driver = "sqlite"
+	cfg.DB.DSN = fmt.Sprintf("file:%s?mode=memory&cache=shared", dsnName)
+	cfg.DB.AutoMigrate = true
+	cfg.HTTP.Addr = ":0"
+	cfg.GRPC.Addr = ":0"
+	return &cfg
 }
 
 func newPostgresTestConfig(t *testing.T, adminDSN string) *config.Config {
@@ -148,17 +167,15 @@ func newPostgresTestConfig(t *testing.T, adminDSN string) *config.Config {
 	if err != nil {
 		t.Fatalf("derive postgres test DSN: %v", err)
 	}
-	return &config.Config{
-		DB: config.DBConfig{
-			Driver:       "postgres",
-			DSN:          schemaDSN,
-			AutoMigrate:  true,
-			MaxOpenConns: 5,
-			MaxIdleConns: 2,
-		},
-		HTTP: config.HTTPConfig{Addr: ":0", Timeout: 5 * time.Second},
-		GRPC: config.GRPCConfig{Addr: ":0", Timeout: 5 * time.Second},
-	}
+	cfg := config.Default()
+	cfg.DB.Driver = "postgres"
+	cfg.DB.DSN = schemaDSN
+	cfg.DB.AutoMigrate = true
+	cfg.DB.MaxOpenConns = 5
+	cfg.DB.MaxIdleConns = 2
+	cfg.HTTP.Addr = ":0"
+	cfg.GRPC.Addr = ":0"
+	return &cfg
 }
 
 func postgresDSNWithSearchPath(dsn, schema string) (string, error) {
@@ -170,6 +187,31 @@ func postgresDSNWithSearchPath(dsn, schema string) (string, error) {
 	query.Set("search_path", schema)
 	u.RawQuery = query.Encode()
 	return u.String(), nil
+}
+
+func (e *testEnv) startGRPC() *grpc.ClientConn {
+	e.t.Helper()
+	endpoint, err := e.grpcServer.Endpoint()
+	if err != nil {
+		e.t.Fatalf("gRPC Endpoint() error = %v", err)
+	}
+	go func() {
+		_ = e.grpcServer.Start(e.t.Context())
+	}()
+	e.t.Cleanup(func() {
+		_ = e.grpcServer.Stop(context.Background())
+	})
+	conn, err := grpc.NewClient(
+		endpoint.Host,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		e.t.Fatalf("grpc.NewClient() error = %v", err)
+	}
+	e.t.Cleanup(func() {
+		_ = conn.Close()
+	})
+	return conn
 }
 
 func (e *testEnv) createCategory(name string) *biz.Category {

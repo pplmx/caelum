@@ -11,6 +11,7 @@ import (
 
 	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/channelz/grpc_channelz_v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
@@ -76,6 +77,37 @@ func TestGRPCCreatePostValidation(t *testing.T) {
 	}
 	if tags := resp.GetPost().GetTags(); len(tags) != 1 || tags[0].GetId() != tagID {
 		t.Fatalf("gRPC post tags = %v, want id %d", tags, tagID)
+	}
+}
+
+func TestGRPCConflictUsesAlreadyExists(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	conn := env.startGRPC()
+	client := caelumv1.NewCategoryServiceClient(conn)
+
+	rpcCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := client.CreateCategory(rpcCtx, &caelumv1.CreateCategoryRequest{Name: "Grpc"}); err != nil {
+		t.Fatalf("first CreateCategory() error = %v", err)
+	}
+	_, err := client.CreateCategory(rpcCtx, &caelumv1.CreateCategoryRequest{Name: "Grpc"})
+	if status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("duplicate CreateCategory() code = %v, want AlreadyExists (err=%v)", status.Code(err), err)
+	}
+}
+
+func TestGRPCChannelzIsBlocked(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	conn := env.startGRPC()
+	client := grpc_channelz_v1.NewChannelzClient(conn)
+
+	rpcCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := client.GetTopChannels(rpcCtx, &grpc_channelz_v1.GetTopChannelsRequest{})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("channelz code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
 	}
 }
 

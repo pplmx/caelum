@@ -43,10 +43,10 @@ internal/health/      Readiness checker port shared by servers and adapters
 internal/logging/     slog handler configuration
 internal/metrics/     Prometheus registry, request middleware, and HTTP handler
 internal/reqctx/      Request-scoped request ID and trace log attributes
-internal/server/      HTTP/gRPC servers, middleware, protobuf-aware JSON codec
+internal/server/      HTTP/gRPC servers, middleware, filters, protobuf-aware codecs
 internal/service/     Handlers adapting use cases to the protobuf contract
 internal/tracing/     Optional OpenTelemetry OTLP tracer provider setup
-test/                 End-to-end HTTP/gRPC integration tests against SQLite
+test/                 End-to-end HTTP/gRPC integration tests against SQLite/PostgreSQL
 ```
 
 Dependencies point inward: `service` depends on `biz` interfaces, `data`
@@ -83,26 +83,59 @@ sequenceDiagram
     M-->>C: encoded response with request ID and security headers
 ```
 
-HTTP request flow includes two layers:
+HTTP request flow has two layers:
 
-1. **HTTP filters**: security headers (`X-Content-Type-Options`,
-   `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy`) and body
-   size limiting (`http.max_body_bytes`). Both declared and chunked oversized
-   bodies return HTTP 413 `PAYLOAD_TOO_LARGE`. Unknown routes and unsupported
-   methods return JSON Kratos errors instead of plain-text defaults.
-2. **Service middleware** (HTTP and gRPC):
-   1. Request ID generation/propagation (`X-Request-ID`) with validation of
-      incoming IDs.
-   2. Optional OpenTelemetry server span when `tracing.enabled` is true.
-   3. Prometheus request metrics when `metrics.enabled` is true: request
-      count by kind/operation/code/reason, latency histogram, and in-flight
-      gauge.
-   4. Structured request logging with operation, code, reason, latency, error,
-      request ID, and trace/span IDs. Request payloads are intentionally not
-      logged.
-   5. Panic recovery using the application logger.
-   6. `validate.Validator` calling `protovalidate.Validate` for protobuf
-      messages. Invalid requests map to HTTP 400 / gRPC InvalidArgument.
+1. **HTTP filters**, applied before routing and before request-body decoding:
+   1. Security headers (`X-Content-Type-Options`, `X-Frame-Options`,
+      `Referrer-Policy`, `Content-Security-Policy`, and `Cache-Control:
+      no-store`).
+   2. Request ID resolution and response header assignment (`X-Request-ID`),
+      covering every HTTP response including bind errors, routing errors,
+      redirects, probes, and body-limit failures.
+   3. Observation filter for request tracing, structured request logging,
+      Prometheus counters/histograms/in-flight gauge, and response status
+      capture. Error information is sanitized before logging or tracing.
+   4. Panic recovery for filter/routing/custom-route panics.
+   5. Streaming body size limiting (`http.max_body_bytes`). Declared oversized
+      bodies fail immediately with HTTP 413; chunked bodies are bounded by
+      `http.MaxBytesReader` while the request decoder reads the body, and
+      overflow is mapped to HTTP 413 `PAYLOAD_TOO_LARGE`. The body is not
+      buffered twice.
+2. **Service middleware**:
+   - HTTP service middleware observes handler operation/error state for the
+     outer observation filter, performs privacy-safe panic recovery, and runs
+     protobuf validation. The outer filter logs and measures all HTTP requests,
+     including requests rejected before middleware runs.
+   - gRPC middleware performs request ID propagation, optional tracing,
+     Prometheus metrics, structured logging, privacy-safe recovery, and
+     validation.
+
+Request ID and metrics behavior:
+
+- Every HTTP response has `X-Request-ID`; gRPC replies may carry it in reply
+  metadata. Incoming IDs are validated (up to 64 ASCII alphanumeric plus `.`,
+  `_`, `-`); invalid or missing IDs generate a random 16-byte hex ID.
+- Metrics include `kind`, `operation`, `code`, and `reason`. Successful API
+  calls use the RPC operation name; bind errors use the matched route template;
+  pre-routing failures (404/405/413) use `http:<method>`; health/metrics probes
+  use their static path. The operation label remains bounded.
+- Request logging records operation, code, reason, latency, error message,
+  request ID, and trace/span IDs. Causes, request payloads, and arbitrary
+  internal error strings are never logged.
+- Invalid requests, including protobuf validation and custom validation
+  middleware, use HTTP 400 with reason `INVALID_ARGUMENT` / gRPC
+  `InvalidArgument`.
+- `http.StrictSlash` is disabled: trailing-slash mutations such as
+  `POST /api/v1/posts/` return 404 instead of a 301 redirect that clients could
+  follow as GET.
+- Only `application/json` and `application/protojson` are accepted response
+  media types. Unsupported `Accept` values fall back to JSON instead of
+  selecting Kratos's XML/YAML codecs. Unsupported request `Content-Type` values
+  return a `CODEC` 400 error.
+- Server read/write/idle timeouts and the handler timeout are configurable.
+  `http.read_timeout` bounds connection reads (including request uploads);
+  `http.timeout` bounds matched-route execution and is also used as the body
+  decode deadline. The gRPC handler timeout is configured separately.
 
 ## API contract and code generation
 
@@ -119,35 +152,58 @@ Typical workflow:
 make proto-tools   # install Buf and protoc-gen-go-http once
 make proto         # update deps, format, lint, and generate
 make proto-check   # formatting and lint verification (used in CI)
+make proto-breaking # compare API against the main branch
 ```
 
-All HTTP routes use the `/api/v1` prefix. List endpoints accept optional
-`page`/`page_size` parameters with defaults of 1 and 10 and a maximum page size
-of 100. List responses include `total_count`. Posts reference an optional
-category by ID and an optional set of tags by ID; responses embed the resolved
+All HTTP routes use the `/api/v1` prefix. List endpoints, including the comment
+thread endpoint, accept optional `page`/`page_size` parameters with defaults of
+1 and 10 and a maximum page size of 100. List responses include `totalCount` in
+JSON (`total_count` in protobuf, or in snake_case requests); all JSON response
+fields follow protobuf JSON lowerCamelCase naming, while protobuf JSON input
+accepts both lowerCamelCase and original snake_case names. Posts reference an
+optional category by ID and up to 100 tags by ID; responses embed the resolved
 category and tags. `PUT /api/v1/posts/{id}` is a full replacement of the mutable
 post fields and tag links, while the slug remains stable. Post lists can filter
 by `author`, `category_id`, `tag_id`, and `status`.
+
+Comment invariants and privacy:
+
+- Comments may be nested at most 32 levels including the root comment.
+- Comment thread responses are paginated chronologically (`created_at`, `id`)
+  and include `totalCount`; querying a thread executes a recursive CTE rather
+  than one query per nesting level.
+- `email` is write-only: it is accepted and stored for moderation but is never
+  returned by create, list, or thread responses.
+- Email values must be valid addresses; website values must be absolute HTTP(S)
+  URLs.
+- Text fields reject invalid UTF-8 and NUL bytes. Post title/content, tag and
+  category names, comment content, and author fields are validated before any
+  database access.
 
 ### JSON codecs
 
 Kratos v3 separates standard Go JSON (`application/json`) from protobuf JSON
 (`application/protojson`). This service exposes protobuf messages over REST, so
 `internal/server/codec.go` registers a proto-aware `json` codec after Kratos
-transport initialization. Clients can use `application/json` with normal
-protobuf JSON field names, enum strings, and timestamps, or explicitly request
-`application/protojson`. gRPC uses protobuf encoding.
+transport initialization and supplies explicit request/response/error encoders.
+Clients can use `application/json` with normal protobuf JSON field names, enum
+strings, and timestamps, or explicitly request `application/protojson`. gRPC
+uses protobuf encoding. Error responses are encoded using the same JSON codecs
+and never include internal error causes.
 
 ## Configuration
 
 `internal/config` loads configuration from CLI `--config`, the default paths
 `./configs`, `$HOME/.config/caelum`, and `.`, then applies `CAELUM_*`
-environment overrides. Defaults are documented in `configs/config.yaml`:
+environment overrides. `config.Default()` returns the complete documented
+defaults; `WithDefaults()` fills unset unambiguous fields while preserving
+explicit boolean/ratio zero values. Defaults are documented in
+`configs/config.yaml`:
 
 | Setting | Default | Environment variable |
 | --- | --- | --- |
 | `db.driver` | `sqlite` | `CAELUM_DB_DRIVER` |
-| `db.dsn` | `caelum.db` | `CAELUM_DB_DSN` |
+| `db.dsn` | `caelum.db` (SQLite only) | `CAELUM_DB_DSN` |
 | `db.auto_migrate` | `true` | `CAELUM_DB_AUTO_MIGRATE` |
 | `db.max_open_conns` | `25` | `CAELUM_DB_MAX_OPEN_CONNS` |
 | `db.max_idle_conns` | `5` | `CAELUM_DB_MAX_IDLE_CONNS` |
@@ -174,15 +230,22 @@ environment overrides. Defaults are documented in `configs/config.yaml`:
 | `tracing.sample_ratio` | `1.0` | `CAELUM_TRACING_SAMPLE_RATIO` |
 
 Supported database drivers are `sqlite` and `postgres`. Logging levels are
-`debug`, `info`, `warn`, and `error`; formats are `text` and `json`.
-Configuration decoding rejects unknown keys so typos fail startup instead of
-being ignored. Configuration is validated at startup (driver, log settings,
-pool consistency, and tracing sample ratio). PostgreSQL pool settings are
-applied to the connection pool; SQLite uses a single connection for
-consistency. `db.auto_migrate` applies pending embedded schema migrations on
-startup. Set `db.auto_migrate=false` when schema changes are managed externally
-and run `caelum migrate` (or `make migrate`) as a separate deployment job before
-starting the service.
+`debug`, `info`, `warn`, and `error`; formats are `text` and `json`. Durations
+must include a unit (`5s`, `2m`); unitless numbers are rejected. Configuration
+decoding rejects unknown keys in config files so typos fail startup instead of
+being ignored. Environment variables are resolved only for known keys.
+Validation rejects negative durations, negative pool limits, invalid driver/log
+values, invalid tracing ratios, and missing PostgreSQL DSNs. `max_idle_conns`
+is clamped to `max_open_conns`. PostgreSQL pool settings are applied to the
+connection pool; SQLite uses a single connection for consistency.
+
+`db.auto_migrate` applies pending embedded schema migrations on startup.
+PostgreSQL auto-migration uses a goose session advisory lock so concurrent
+replicas serialize migration execution. Set `db.auto_migrate=false` when schema
+changes are managed externally and run `caelum migrate` (or `make migrate`) as a
+separate deployment job before starting the service. SQLite is intended for a
+single process per database file; concurrent SQLite writers are serialized by
+the single connection and `busy_timeout`.
 
 ## Logging
 
@@ -193,87 +256,120 @@ installed as the slog default and attached to the Kratos application.
 
 Log records include `service.name`/`service.version` attributes. Request
 middleware adds `request_id` from `X-Request-ID`, plus `trace_id`/`span_id` when
-a valid OpenTelemetry span context is active. The GORM logger writes structured
-records for slow queries and SQL errors with single-quoted SQL literals redacted
-so user content does not leak into logs.
+a valid OpenTelemetry span context is active. The GORM logger implements
+`gorm.ParamsFilter` so SQL values remain placeholders and user content never
+appears in slow-query or error logs, regardless of dialect quoting. Request
+logs include only sanitized code/reason/message fields; panic recovery logs
+panic details and stack without request payloads. The GORM logger uses warning
+level for slow queries and errors (the application `log.level` controls
+application logs).
 
 ## Tracing
 
 Set `tracing.enabled=true` to create an OTLP gRPC trace exporter
 (`internal/tracing`), install a parent-based ratio sampler, configure W3C trace
-context/baggage propagation, and enable the Kratos v3 OpenTelemetry server
-middleware for HTTP and gRPC. Pending spans are flushed on shutdown with a
-bounded timeout. Tracing is disabled by default; no external collector is
-required during local development or tests.
+context/baggage propagation, and trace HTTP and gRPC server requests. HTTP
+spans are created by the observation filter so bind errors, routing errors, and
+probes are covered; gRPC spans use a sanitized telemetry wrapper so error
+causes never reach span status or events while the original gRPC status still
+flows to clients. Pending spans are flushed on shutdown with a bounded timeout.
+Tracing is disabled by default; no external collector is required during local
+development or tests.
 
 ## Persistence
 
 `internal/data.NewDBConn` opens SQLite or PostgreSQL with GORM error
 translation, UTC timestamps, a structured GORM logger, and a startup ping that
-fails fast on connectivity or permission errors. SQLite uses a single
-connection with `busy_timeout`, foreign-key enforcement, and for file databases
-WAL journal mode with `synchronous=NORMAL`; this avoids write contention and
-keeps in-memory databases attached to one connection. PostgreSQL uses
-configurable bounded connection pool settings. Driver names are strict: only
-`sqlite` and `postgres` are accepted.
+fails fast on connectivity errors. SQLite uses a single connection with
+`busy_timeout`, foreign-key enforcement, and for file databases WAL journal mode
+with `synchronous=NORMAL`; this avoids write contention and keeps in-memory
+databases attached to one connection. PostgreSQL uses configurable bounded
+connection pool settings. Driver names are strict: only `sqlite` and `postgres`
+are accepted.
 
 Schema changes are versioned SQL migrations embedded in the binary under
 `internal/data/migrations/{sqlite,postgres}` and applied by goose. The applied
 version is tracked in `goose_db_version`; applying migrations is idempotent,
-and `caelum migrate` runs only pending migrations. GORM AutoMigrate is no
-longer used, so schema changes are reviewable, deterministic, and identical
-across environments and both database engines. The initial schema includes
+and `caelum migrate` runs only pending migrations. GORM AutoMigrate is no longer
+used, so schema changes are reviewable, deterministic, and identical across
+environments and both database engines. The initial schema includes
 query-aligned composite indexes for post and comment listings.
 
+Migration compatibility:
+
+- The baseline migration uses `IF NOT EXISTS` for tables and indexes so
+  databases created by the previous GORM AutoMigrate workflow can be adopted in
+  place without losing data. A follow-up migration adds the nonblank constraints
+  missing from old schemas (native constraints on PostgreSQL, equivalent
+  triggers on SQLite).
+- PostgreSQL migrations use a session-level advisory lock and a 5-minute
+  startup migration timeout. Multi-replica deployments should still prefer an
+  explicit migration job (`db.auto_migrate=false`) when schema changes are large.
+- GORM models intentionally carry only field/key mappings; database schema
+  details live in the SQL migrations to avoid drift.
+- API IDs are `uint32`; PostgreSQL uses `BIGINT`/`BIGSERIAL` storage and SQLite
+  uses 64-bit `INTEGER` storage for future headroom, so deployments must stay
+  within the 32-bit API ID range.
+
 The schema is normalized around `posts`, `categories`, `tags`, `post_tags`,
-and `comments`. Foreign keys enforce referential integrity: deleting a post
-cascades to its comments and tag links, deleting a comment cascades to its
-descendants, deleting a category clears the category reference on its posts,
-and deleting a tag removes its post links. Check constraints guard post status
-and comment rating values, and required columns are non-null.
+and `comments`. Foreign keys enforce referential integrity. Deleting comments
+removes descendants explicitly in leaf-to-root chunks (limiting SQLite cascade
+trigger depth) in addition to the foreign-key cascade backstop, and deleting a
+post removes its comments the same way before deleting the post. Comment
+nesting is capped at 32 levels; deleting a category clears the category
+reference on its posts, and deleting a tag removes its post links. Check
+constraints guard post status, comment rating, and nonblank text fields, and
+required columns are non-null.
 
 Domain errors are translated at the data boundary:
 
 - `gorm.ErrRecordNotFound` becomes `biz.ErrNotFound` (HTTP 404 / gRPC NotFound).
-- `gorm.ErrDuplicatedKey` becomes `biz.ErrConflict` (HTTP 409 / gRPC AlreadyExists).
+- `gorm.ErrDuplicatedKey` becomes `biz.ErrConflict` (HTTP 409 / gRPC
+  AlreadyExists via a transport-aware error).
 - `gorm.ErrForeignKeyViolated` becomes `biz.ErrInvalidArgument` as a backstop for
   concurrent reference changes.
 - Input validation produces `biz.ErrInvalidArgument` (HTTP 400 / gRPC InvalidArgument).
 - Context cancellation maps to HTTP 499 / gRPC Canceled; deadlines map to HTTP
   504 / gRPC DeadlineExceeded.
-- Unknown errors are mapped to HTTP 500 with the cause preserved for logs.
+- Unknown errors are mapped to HTTP 500 with internal details suppressed; the
+  cause is preserved only for in-process callers and is not logged or traced.
 
-Deletes are hard deletes so unique name and slug constraints are released and
-cascade behavior is handled by the database foreign keys. Database cleanup is
-returned by the Wire provider and deferred by the CLI, so connections close on
-both graceful shutdown and startup failures.
+Deletes are hard deletes so unique name and slug constraints are released.
+Database cleanup is returned by the Wire provider and deferred by the CLI, so
+connections close on both graceful shutdown and startup failures.
 
 ## Validation and invariants
 
 Use cases enforce domain invariants in addition to protobuf validation rules:
-required text and length limits, post status values, referenced category and tag
-existence, comment rating bounds, comment parent/post consistency, slug
-generation and collision suffixing, full replacement post updates, and
+required text and length limits, valid UTF-8 without NUL bytes, post status
+values, referenced category and tag existence, a maximum of 100 tags per post,
+comment rating bounds, comment parent/post consistency, a 32-level comment
+nesting limit, slug generation/collision suffixing with bounded lengths, email
+syntax, absolute HTTP(S) website URLs, full replacement post updates, and
 pagination bounds. These checks keep direct Go callers consistent with HTTP and
 gRPC behavior.
 
 ## Testing
 
 - `internal/biz`, `internal/config`, `internal/data`, `internal/logging`,
-  `internal/reqctx`, `internal/service`, and `internal/tracing` contain focused
-  unit tests, including slug fuzz seeds, config validation, strict decoding,
-  SQL redaction, SQLite pragma/migration tests, and error mapping.
+  `internal/reqctx`, `internal/server`, `internal/service`, and `internal/tracing`
+  contain focused unit tests: slug fuzz seeds, config defaults/validation and
+  duration parsing, SQL redaction, SQLite pragma/migration tests, legacy
+  AutoMigrate migration adoption, comment thread pagination/deep deletion,
+  sanitized logging/recovery/tracing, codec fallback, and error mapping.
 - `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,
   covering success, validation, not-found, conflict, pagination, cascading
-  deletes, codec behavior, request IDs, security headers, body limits (declared
-  and chunked), routing errors, health/readiness, Prometheus metrics, and
-  protojson. Setting `CAELUM_TEST_POSTGRES_DSN` runs the same suite against
-  PostgreSQL with an isolated schema per test.
-- `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt and
-  `go mod tidy -diff` checks, PostgreSQL integration tests, golangci-lint v2
-  (including modernize, sloglint, gosec, errorlint), Buf
-  lint/format/generation drift checks, `govulncheck`, and a container build
-  smoke test.
+  deletes, comment privacy/depth/thread pagination, tag limits, codec behavior,
+  request IDs on pre-middleware paths, security headers, body limits (declared
+  and chunked), routing errors, strict-slash behavior, health/readiness
+  (including gRPC health), Prometheus metrics (including bind/routing errors),
+  protojson, and gRPC conflict/admin-protection behavior. Setting
+  `CAELUM_TEST_POSTGRES_DSN` runs the same suite against PostgreSQL with an
+  isolated schema per test, including a concurrent migration test.
+- `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt,
+  `go mod tidy -diff`, `golangci-lint` v2, Markdown linting with rumdl,
+  PostgreSQL integration tests, Buf lint/format/breaking/generation drift
+  checks, Wire drift checks, `govulncheck`, and a container boot smoke test.
 
 ## Operations and deployment
 
@@ -288,18 +384,25 @@ SQLite persistence (`CAELUM_DB_DSN=/data/caelum.db`), exposes ports 8080 and
   Go runtime/process collectors and `caelum_server_requests_total`,
   `caelum_server_request_duration_seconds`, and
   `caelum_server_requests_in_flight` request metrics.
-- The Kratos gRPC health service.
+- The gRPC health service (`grpc.health.v1.Health`) backed by the same database
+  readiness checker as `/readyz`; Check and Watch report `NOT_SERVING` when the
+  database is unavailable.
 
-HTTP requests are bounded by configured read-header, read, write, idle, and
-handler timeouts plus a maximum body size. The process handles `SIGINT`,
-`SIGTERM`, and `SIGQUIT`, stops servers gracefully, then closes the database and
-flushes tracing in deferred cleanup.
+HTTP responses include `Cache-Control: no-store` in addition to security
+headers. HTTP request bodies are limited by `http.max_body_bytes` without
+duplicate buffering, and requests are bounded by configured read-header, read,
+write, idle, and handler timeouts. The process handles `SIGINT`, `SIGTERM`, and
+`SIGQUIT`, stops servers gracefully, then closes the database and flushes
+tracing in deferred cleanup.
 
 A dedicated `caelum migrate` subcommand loads the same configuration, applies
 all pending versioned migrations, logs completion, and closes the database
 connection. Use it as a pre-deploy job when `db.auto_migrate=false` is set on
 application pods. Protect `/metrics` at the ingress or service mesh if metrics
-should not be publicly reachable.
+should not be publicly reachable. The Kratos Channelz admin service is blocked
+with a gRPC middleware; reflection remains controlled by `grpc.reflection`.
+SQLite readiness probes share the single connection pool and can be delayed
+under long-running queries; use PostgreSQL for multi-instance deployments.
 
 Authentication and authorization are intentionally not part of this service;
 deploy behind an authenticated gateway or add an identity-aware middleware

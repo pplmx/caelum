@@ -200,8 +200,151 @@ func TestCommentLifecycle(t *testing.T) {
 		t.Fatalf("delete missing comment status = %d, body = %v", status, body)
 	}
 
-	if _, err := env.commentUC.GetCommentsByID(ctx, childID); !errors.Is(err, biz.ErrNotFound) {
+	if _, _, err := env.commentUC.GetCommentsByID(ctx, childID, 1, 10); !errors.Is(err, biz.ErrNotFound) {
 		t.Fatalf("GetCommentsByID(deleted) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCommentPrivacyAndContactValidation(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	post, err := env.postUC.Create(t.Context(), biz.PostInput{Title: "Contact Post", Content: "body"})
+	if err != nil {
+		t.Fatalf("Create(post) error = %v", err)
+	}
+
+	status, body := env.request(http.MethodPost, "/api/v1/comments", map[string]any{
+		"post_id":  post.ID,
+		"content":  "hello",
+		"email":    "alice@example.com",
+		"website":  "https://example.com",
+		"nickname": "alice",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create comment status = %d, body = %v", status, body)
+	}
+	comment := objectField(t, body, "comment")
+	if _, ok := comment["email"]; ok {
+		t.Fatalf("comment response exposed email: %v", comment)
+	}
+	var storedEmail string
+	if err := env.db.Raw("SELECT email FROM comments WHERE id = ?", fieldID(t, comment)).Scan(&storedEmail).Error; err != nil {
+		t.Fatalf("read stored email: %v", err)
+	}
+	if storedEmail != "alice@example.com" {
+		t.Fatalf("stored email = %q, want alice@example.com", storedEmail)
+	}
+
+	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", post.ID), nil)
+	if status != http.StatusOK {
+		t.Fatalf("list comments status = %d, body = %v", status, body)
+	}
+	for _, raw := range listField(t, body, "comments") {
+		commentMap, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("comment is not an object: %v", raw)
+		}
+		if _, ok := commentMap["email"]; ok {
+			t.Fatalf("list comments exposed email: %v", raw)
+		}
+	}
+	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/comments/%d/thread", fieldID(t, comment)), nil)
+	if status != http.StatusOK || body["totalCount"] != float64(1) {
+		t.Fatalf("comment thread status = %d, body = %v", status, body)
+	}
+	firstThreadComment, ok := listField(t, body, "comments")[0].(map[string]any)
+	if !ok {
+		t.Fatalf("thread comment is not an object: %v", body)
+	}
+	if _, ok := firstThreadComment["email"]; ok {
+		t.Fatalf("comment thread exposed email: %v", body)
+	}
+
+	for _, payload := range []map[string]any{
+		{"post_id": post.ID, "content": "bad email", "email": "not-an-email"},
+		{"post_id": post.ID, "content": "bad website", "website": "javascript:alert(1)"},
+		{"post_id": post.ID, "content": "bad\x00content"},
+	} {
+		status, body = env.request(http.MethodPost, "/api/v1/comments", payload)
+		if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
+			t.Fatalf("invalid comment status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
+		}
+	}
+}
+
+func TestCommentDepthAndThreadPagination(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	post, err := env.postUC.Create(t.Context(), biz.PostInput{Title: "Depth Post", Content: "body"})
+	if err != nil {
+		t.Fatalf("Create(post) error = %v", err)
+	}
+
+	var parentID *uint32
+	var rootID uint32
+	for level := uint32(1); level <= biz.MaxCommentDepth; level++ {
+		comment, err := env.commentUC.CreateComment(t.Context(), &biz.Comment{
+			PostID:   post.ID,
+			ParentID: parentID,
+			Content:  fmt.Sprintf("level %d", level),
+		})
+		if err != nil {
+			t.Fatalf("create level %d: %v", level, err)
+		}
+		id := comment.ID
+		parentID = &id
+		if level == 1 {
+			rootID = id
+		}
+	}
+	if _, err := env.commentUC.CreateComment(t.Context(), &biz.Comment{
+		PostID:   post.ID,
+		ParentID: parentID,
+		Content:  "too deep",
+	}); !errors.Is(err, biz.ErrInvalidArgument) {
+		t.Fatalf("create level %d error = %v, want ErrInvalidArgument", biz.MaxCommentDepth+1, err)
+	}
+
+	status, body := env.request(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/comments/%d/thread?page=1&page_size=10", rootID),
+		nil,
+	)
+	if status != http.StatusOK || body["totalCount"] != float64(biz.MaxCommentDepth) {
+		t.Fatalf("thread page 1 status = %d, body = %v", status, body)
+	}
+	if comments := listField(t, body, "comments"); len(comments) != 10 {
+		t.Fatalf("thread page 1 items = %d, want 10", len(comments))
+	}
+	status, body = env.request(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/comments/%d/thread?page=4&page_size=10", rootID),
+		nil,
+	)
+	if status != http.StatusOK || body["totalCount"] != float64(biz.MaxCommentDepth) ||
+		len(listField(t, body, "comments")) != 2 {
+		t.Fatalf("thread page 4 status = %d, body = %v", status, body)
+	}
+	status, body = env.request(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/comments/%d/thread?page=0", rootID),
+		nil,
+	)
+	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
+		t.Fatalf("thread page 0 status = %d, body = %v", status, body)
+	}
+	status, body = env.request(http.MethodGet, "/api/v1/comments/99999/thread", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("missing thread status = %d, body = %v", status, body)
+	}
+
+	status, body = env.request(http.MethodDelete, fmt.Sprintf("/api/v1/comments/%d", rootID), nil)
+	if status != http.StatusOK || body["success"] != true {
+		t.Fatalf("delete root comment status = %d, body = %v", status, body)
+	}
+	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", post.ID), nil)
+	if status != http.StatusOK || body["totalCount"] != float64(0) {
+		t.Fatalf("comments after depth cascade status = %d, body = %v", status, body)
 	}
 }
 

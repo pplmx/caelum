@@ -78,6 +78,7 @@ message CreatePostRequest {
   optional string author = 3 [(buf.validate.field).string.max_len = 255];
   optional uint32 category_id = 4 [(buf.validate.field).uint32.gt = 0];
   repeated uint32 tag_ids = 5 [(buf.validate.field).repeated = {
+    max_items: 100
     unique: true
     items: {
       uint32: {gt: 0}
@@ -145,6 +146,7 @@ message UpdatePostRequest {
   optional string author = 4 [(buf.validate.field).string.max_len = 255];
   optional uint32 category_id = 5 [(buf.validate.field).uint32.gt = 0];
   repeated uint32 tag_ids = 6 [(buf.validate.field).repeated = {
+    max_items: 100
     unique: true
     items: {
       uint32: {gt: 0}

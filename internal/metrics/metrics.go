@@ -69,6 +69,25 @@ func (r *Registry) Handler() http.Handler {
 	return r.handler
 }
 
+// TrackInFlight increments the in-flight gauge for kind and returns a function
+// that decrements it. Callers must invoke the returned function exactly once.
+func (r *Registry) TrackInFlight(kind string) func() {
+	gauge := r.inFlight.WithLabelValues(kind)
+	gauge.Inc()
+	return gauge.Dec
+}
+
+// Observe records a completed server request.
+func (r *Registry) Observe(
+	kind, operation string,
+	code int,
+	reason string,
+	duration time.Duration,
+) {
+	r.requests.WithLabelValues(kind, operation, strconv.Itoa(code), reason).Inc()
+	r.duration.WithLabelValues(kind, operation).Observe(duration.Seconds())
+}
+
 // Middleware records request counts, latency, and in-flight requests for the
 // configured transport.
 func (r *Registry) Middleware() middleware.Middleware {
@@ -82,9 +101,8 @@ func (r *Registry) Middleware() middleware.Middleware {
 				operation = tr.Operation()
 			}
 
-			inFlight := r.inFlight.WithLabelValues(kind)
-			inFlight.Inc()
-			defer inFlight.Dec()
+			stopInFlight := r.TrackInFlight(kind)
+			defer stopInFlight()
 
 			reply, err = handler(ctx, req)
 
@@ -93,8 +111,7 @@ func (r *Registry) Middleware() middleware.Middleware {
 			if err != nil {
 				reason = kerrors.Reason(err)
 			}
-			r.requests.WithLabelValues(kind, operation, strconv.Itoa(code), reason).Inc()
-			r.duration.WithLabelValues(kind, operation).Observe(time.Since(start).Seconds())
+			r.Observe(kind, operation, code, reason, time.Since(start))
 			return reply, err
 		}
 	}

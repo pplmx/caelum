@@ -19,6 +19,8 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             -   uses: actions/checkout@v7
+                with:
+                    fetch-depth: 0
 
             -   name: Set up Go
                 uses: actions/setup-go@v7
@@ -26,7 +28,7 @@ jobs:
                     go-version-file: go.mod
 
             -   name: Check Go formatting
-                run: test -z "$(gofmt -l cmd internal test)"
+                run: test -z "$(gofmt -l cmd internal test api)"
 
             -   name: Check Go modules are tidy
                 run: go mod tidy -diff
@@ -36,16 +38,35 @@ jobs:
                 with:
                     version: v2.16.0
 
+            -   name: Install rumdl
+                run: |
+                    pipx install rumdl==0.4.4
+                    echo "$(pipx environment --value PIPX_BIN_DIR)" >> "$GITHUB_PATH"
+
+            -   name: Check Markdown
+                run: make md-check
+
             -   name: Install protobuf tools
                 run: make proto-tools
 
             -   name: Check protobuf formatting and lint
                 run: make proto-check
 
+            -   name: Check protobuf breaking changes
+                if: github.event_name == 'pull_request'
+                run: |
+                    git fetch --no-tags origin +main:refs/heads/main || true
+                    make proto-breaking
+
             -   name: Verify generated protobuf code
                 run: |
                     make proto-gen
-                    git diff --exit-code -- api
+                    test -z "$(git status --porcelain -- api)"
+
+            -   name: Verify generated Wire code
+                run: |
+                    make wire
+                    test -z "$(git status --porcelain -- cmd/caelum/wire_gen.go)"
 
     test:
         runs-on: ubuntu-latest
@@ -125,4 +146,17 @@ jobs:
                     build-args: VERSION=ci
 
             -   name: Smoke test image
-                run: docker run --rm caelum:ci --version
+                run: |
+                    docker run --rm caelum:ci --version
+                    docker run -d --name caelum-smoke -p 18080:8080 caelum:ci
+                    trap 'docker rm -f caelum-smoke' EXIT
+                    for _ in $(seq 1 30); do
+                        if curl -fsS http://127.0.0.1:18080/healthz >/dev/null &&
+                            curl -fsS http://127.0.0.1:18080/readyz >/dev/null &&
+                            curl -fsS http://127.0.0.1:18080/metrics >/dev/null; then
+                            exit 0
+                        fi
+                        sleep 1
+                    done
+                    docker logs caelum-smoke
+                    exit 1

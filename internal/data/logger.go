@@ -23,6 +23,14 @@ type gormLogger struct {
 
 var _ gormlogger.Interface = (*gormLogger)(nil)
 
+// ParamsFilter implements gorm.ParamsFilter and keeps SQL parameters
+// parameterized. GORM otherwise interpolates every value before handing the
+// query to the logger, and its dialect-specific quoting (for example SQLite's
+// double-quoted string literals) cannot be redacted reliably after the fact.
+func (l *gormLogger) ParamsFilter(_ context.Context, sql string, _ ...any) (string, []any) {
+	return sql, nil
+}
+
 func newGormLogger(logger *slog.Logger) gormlogger.Interface {
 	if logger == nil {
 		logger = slog.Default()
@@ -95,8 +103,10 @@ func (l *gormLogger) Trace(
 	}
 }
 
-// redactSQL replaces single-quoted SQL string literals with placeholders so
-// user content does not appear in logs.
+// redactSQL replaces defensive single-quoted SQL string literals with
+// placeholders. Normal GORM logging keeps parameters out of the interpolated
+// SQL through ParamsFilter; this helper remains a fallback for literal SQL
+// passed directly to the logger.
 func redactSQL(query string) string {
 	var b strings.Builder
 	b.Grow(len(query))

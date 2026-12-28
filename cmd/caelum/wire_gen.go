@@ -41,7 +41,7 @@ func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), erro
 	tagUseCase := biz.NewTagUseCase(tagRepo)
 	tagService := service.NewTagService(tagUseCase)
 	httpServer := server.NewHTTPServer(cfg, logger, checker, registry, categoryService, commentService, postService, tagService)
-	grpcServer := server.NewGRPCServer(cfg, logger, registry, categoryService, commentService, postService, tagService)
+	grpcServer := server.NewGRPCServer(cfg, logger, checker, registry, categoryService, commentService, postService, tagService)
 	kratosApp := app.New(logger, httpServer, grpcServer)
 	return kratosApp, func() {
 		cleanup()

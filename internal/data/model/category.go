@@ -2,11 +2,12 @@ package model
 
 import "time"
 
-// Category is the persistent category model.
+// Category is the persistent category model. Schema details are owned by the
+// versioned SQL migrations.
 type Category struct {
-	ID        uint32    `gorm:"primaryKey"`
-	CreatedAt time.Time `gorm:"not null"`
-	UpdatedAt time.Time `gorm:"not null"`
-	Name      string    `gorm:"column:name;type:varchar(255);not null;uniqueIndex;comment:category name"`
-	Slug      string    `gorm:"column:slug;type:varchar(255);not null;uniqueIndex;comment:category URL slug"`
+	ID        uint32 `gorm:"primaryKey"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Name      string
+	Slug      string
 }

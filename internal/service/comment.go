@@ -44,11 +44,19 @@ func (s *CommentService) CreateComment(ctx context.Context, req *caelumv1.Create
 }
 
 func (s *CommentService) GetCommentThread(ctx context.Context, req *caelumv1.GetCommentThreadRequest) (*caelumv1.GetCommentThreadResponse, error) {
-	comments, err := s.commentUseCase.GetCommentsByID(ctx, req.GetId())
+	comments, totalCount, err := s.commentUseCase.GetCommentsByID(
+		ctx,
+		req.GetId(),
+		req.GetPage(),
+		req.GetPageSize(),
+	)
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return &caelumv1.GetCommentThreadResponse{Comments: commentsToProto(comments)}, nil
+	return &caelumv1.GetCommentThreadResponse{
+		Comments:   commentsToProto(comments),
+		TotalCount: totalCount,
+	}, nil
 }
 
 func (s *CommentService) ListPostComments(ctx context.Context, req *caelumv1.ListPostCommentsRequest) (*caelumv1.ListPostCommentsResponse, error) {
@@ -83,6 +91,7 @@ func commentsToProto(comments []*biz.Comment) []*caelumv1.Comment {
 }
 
 func commentToProto(comment *biz.Comment) *caelumv1.Comment {
+	// Email is intentionally write-only and never returned in responses.
 	return &caelumv1.Comment{
 		Id:        comment.ID,
 		PostId:    comment.PostID,
@@ -90,7 +99,6 @@ func commentToProto(comment *biz.Comment) *caelumv1.Comment {
 		Content:   comment.Content,
 		Rating:    comment.Rating,
 		Nickname:  optionalString(comment.Nickname),
-		Email:     optionalString(comment.Email),
 		Website:   optionalString(comment.Website),
 		CreatedAt: timestamppb.New(comment.CreatedAt),
 		UpdatedAt: timestamppb.New(comment.UpdatedAt),

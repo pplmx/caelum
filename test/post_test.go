@@ -246,7 +246,7 @@ func TestPostLifecycle(t *testing.T) {
 	if status != http.StatusNotFound {
 		t.Fatalf("comments of deleted post status = %d, body = %v", status, body)
 	}
-	if _, err := env.commentUC.GetCommentsByID(t.Context(), cascadeComment.ID); !errors.Is(err, biz.ErrNotFound) {
+	if _, _, err := env.commentUC.GetCommentsByID(t.Context(), cascadeComment.ID, 1, 10); !errors.Is(err, biz.ErrNotFound) {
 		t.Fatalf("GetCommentsByID(cascade) error = %v, want ErrNotFound", err)
 	}
 
@@ -414,6 +414,51 @@ func tagNames(t *testing.T, post map[string]any) []string {
 		names[i] = name
 	}
 	return names
+}
+
+func TestPostInputSafetyLimits(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+
+	// NUL bytes are rejected consistently before reaching the database.
+	status, body := env.request(http.MethodPost, "/api/v1/posts", map[string]any{
+		"title":   "bad\x00title",
+		"content": "body",
+	})
+	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
+		t.Fatalf("NUL title status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
+	}
+
+	// More than 100 tag IDs is rejected by protobuf validation and by the use case.
+	status, body = env.request(http.MethodPost, "/api/v1/posts", map[string]any{
+		"title":   "Too many tags",
+		"content": "body",
+		"tag_ids": makeIDs(101),
+	})
+	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
+		t.Fatalf("101 tag_ids status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
+	}
+
+	status, body = env.request(http.MethodPost, "/api/v1/posts", map[string]any{
+		"title":   "Huge tag list",
+		"content": "body",
+		"tag_ids": makeIDs(70000),
+	})
+	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
+		t.Fatalf("70000 tag_ids status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
+	}
+
+	if _, _, err := env.postUC.List(t.Context(), &biz.ListOptions{Status: "bogus"}); !errors.Is(err, biz.ErrInvalidArgument) {
+		t.Fatalf("List(invalid status) error = %v, want ErrInvalidArgument", err)
+	}
+}
+
+func makeIDs(count int) []uint32 {
+	ids := make([]uint32, count)
+	for i := range ids {
+		ids[i] = uint32(i + 1)
+	}
+	return ids
 }
 
 func TestPostSlugUsesTitleAndKeepsExistingOnUpdate(t *testing.T) {

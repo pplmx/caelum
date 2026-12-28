@@ -16,7 +16,7 @@ import (
 
 const (
 	startupPingTimeout = 5 * time.Second
-	migrationTimeout   = time.Minute
+	migrationTimeout   = 5 * time.Minute
 )
 
 // NewDBConn opens the configured database, verifies connectivity, optionally
@@ -25,6 +25,9 @@ const (
 func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error) {
 	if cfg == nil {
 		return nil, nil, errors.New("database config is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("validate config: %w", err)
 	}
 
 	dbCfg := cfg.DB.WithDefaults()

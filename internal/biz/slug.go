@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -48,7 +49,17 @@ func candidateSlug(base string, attempt int) string {
 	if attempt <= 1 {
 		return base
 	}
-	return fmt.Sprintf("%s-%d", base, attempt)
+	suffix := fmt.Sprintf("-%d", attempt)
+	runes := []rune(base)
+	maxBase := max(1, maxSlugRunes-utf8.RuneCountInString(suffix))
+	if len(runes) > maxBase {
+		runes = runes[:maxBase]
+	}
+	trimmed := strings.TrimRight(string(runes), "-")
+	if trimmed == "" {
+		trimmed = "post"
+	}
+	return trimmed + suffix
 }
 
 // withUniqueSlug retries a create or update operation with suffixed slugs when

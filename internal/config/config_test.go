@@ -3,9 +3,28 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	saved := make(map[string]string)
+	for _, entry := range os.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.HasPrefix(strings.ToUpper(key), "CAELUM_") {
+			continue
+		}
+		saved[key] = value
+		_ = os.Unsetenv(key)
+	}
+	code := m.Run()
+	for key, value := range saved {
+		_ = os.Setenv(key, value)
+	}
+	os.Exit(code)
+}
 
 func TestLoadDefaults(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -50,6 +69,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if !cfg.Metrics.Enabled {
 		t.Fatal("Metrics.Enabled = false, want true")
+	}
+	if !reflect.DeepEqual(*cfg, Default()) {
+		t.Fatalf("Load() defaults = %+v, want Default() = %+v", *cfg, Default())
 	}
 }
 
@@ -214,6 +236,7 @@ func TestLoadInvalidLogConfig(t *testing.T) {
 	}{
 		{name: "level", content: "log:\n  level: verbose\n"},
 		{name: "format", content: "log:\n  format: yaml\n"},
+		{name: "warning alias", content: "log:\n  level: warning\n"},
 	}
 
 	for _, tt := range tests {
@@ -237,8 +260,13 @@ func TestLoadInvalidProductionConfig(t *testing.T) {
 		{name: "driver", content: "db:\n  driver: mysql\n"},
 		{name: "legacy sqlite alias", content: "db:\n  driver: sqlite3\n"},
 		{name: "legacy postgres alias", content: "db:\n  driver: postgresql\n"},
-		{name: "pool", content: "db:\n  max_open_conns: 2\n  max_idle_conns: 3\n"},
+		{name: "negative pool", content: "db:\n  max_open_conns: -1\n"},
+		{name: "negative idle", content: "db:\n  max_idle_conns: -1\n"},
 		{name: "sample ratio", content: "tracing:\n  sample_ratio: 1.5\n"},
+		{name: "postgres missing dsn", content: "db:\n  driver: postgres\n"},
+		{name: "duration without unit", content: "http:\n  timeout: 5\n"},
+		{name: "negative duration", content: "http:\n  timeout: -5s\n"},
+		{name: "negative body limit", content: "http:\n  max_body_bytes: -1\n"},
 	}
 
 	for _, tt := range tests {
@@ -251,5 +279,63 @@ func TestLoadInvalidProductionConfig(t *testing.T) {
 				t.Fatalf("Load() expected error for invalid config: %s", tt.content)
 			}
 		})
+	}
+}
+
+func TestLoadClampsIdlePoolToOpen(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "default idle", content: "db:\n  max_open_conns: 2\n"},
+		{name: "explicit idle", content: "db:\n  max_open_conns: 2\n  max_idle_conns: 3\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.DB.MaxOpenConns != 2 || cfg.DB.MaxIdleConns != 2 {
+				t.Fatalf("pool config = %+v, want open=2 idle=2", cfg.DB)
+			}
+		})
+	}
+}
+
+func TestDurationEnvRequiresUnit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CAELUM_HTTP_TIMEOUT", "5")
+
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load() expected error for unitless duration environment value")
+	}
+}
+
+func TestRepositoryConfigMatchesDefaults(t *testing.T) {
+	cfg, err := Load("../../configs/config.yaml")
+	if err != nil {
+		t.Fatalf("Load(configs/config.yaml) error = %v", err)
+	}
+	if !reflect.DeepEqual(*cfg, Default()) {
+		t.Fatalf("configs/config.yaml = %+v, want Default() = %+v", *cfg, Default())
+	}
+}
+
+func TestDefaultAndWithDefaults(t *testing.T) {
+	defaults := Default()
+	if !defaults.Metrics.Enabled || !defaults.DB.AutoMigrate ||
+		!defaults.Tracing.Insecure || defaults.Tracing.SampleRatio != 1 ||
+		defaults.DB.MaxIdleConns != 5 {
+		t.Fatalf("unexpected Default() = %+v", defaults)
+	}
+	partial := Config{}.WithDefaults()
+	if partial.Metrics.Enabled || partial.DB.AutoMigrate || partial.Tracing.SampleRatio != 0 {
+		t.Fatal("WithDefaults must preserve explicit false/zero booleans and ratios")
 	}
 }

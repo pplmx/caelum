@@ -49,6 +49,11 @@ func (uc *TagUseCase) CreateTag(ctx context.Context, t *Tag) (*Tag, error) {
 	t.Name = name
 	if t.Slug == "" {
 		t.Slug = Slugify(name)
+	} else {
+		t.Slug = strings.TrimSpace(t.Slug)
+	}
+	if err := validateSlug(t.Slug); err != nil {
+		return nil, err
 	}
 
 	base := t.Slug
@@ -75,6 +80,11 @@ func (uc *TagUseCase) UpdateTag(ctx context.Context, t *Tag) (*Tag, error) {
 	t.Name = name
 	if t.Slug == "" {
 		t.Slug = Slugify(name)
+	} else {
+		t.Slug = strings.TrimSpace(t.Slug)
+	}
+	if err := validateSlug(t.Slug); err != nil {
+		return nil, err
 	}
 
 	base := t.Slug

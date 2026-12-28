@@ -16,9 +16,7 @@ import (
 
 func TestMetricsEndpoint(t *testing.T) {
 	t.Parallel()
-	env := newTestEnvWithConfig(t, func(cfg *config.Config) {
-		cfg.Metrics.Enabled = true
-	})
+	env := newTestEnv(t)
 
 	status, body := env.request(http.MethodGet, "/api/v1/posts", nil)
 	if status != http.StatusOK {
@@ -113,9 +111,67 @@ func TestMetricsGRPC(t *testing.T) {
 	}
 }
 
-func TestMetricsDisabledByDefault(t *testing.T) {
+func TestMetricsBindAndRoutingErrors(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
+
+	status, body := env.request(http.MethodGet, "/api/v1/missing", nil)
+	if status != http.StatusNotFound || body["reason"] != "NOT_FOUND" {
+		t.Fatalf("GET /api/v1/missing status = %d, body = %v", status, body)
+	}
+
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		env.httpServer.URL+"/api/v1/posts",
+		strings.NewReader("{"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatalf("POST malformed JSON: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed JSON status = %d, want 400", resp.StatusCode)
+	}
+
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, env.httpServer.URL+"/metrics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = env.client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsBody := string(raw)
+	for _, want := range []string{
+		`code="400"`,
+		`reason="CODEC"`,
+		`operation="/api/v1/posts"`,
+		`code="404"`,
+		`reason="NOT_FOUND"`,
+		`operation="http:get"`,
+	} {
+		if !strings.Contains(metricsBody, want) {
+			t.Fatalf("GET /metrics body does not contain %q", want)
+		}
+	}
+}
+
+func TestMetricsDisabled(t *testing.T) {
+	t.Parallel()
+	env := newTestEnvWithConfig(t, func(cfg *config.Config) {
+		cfg.Metrics.Enabled = false
+	})
 
 	status, body := env.request(http.MethodGet, "/metrics", nil)
 	if status != http.StatusNotFound || body["reason"] != "NOT_FOUND" {

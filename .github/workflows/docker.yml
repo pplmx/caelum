@@ -39,7 +39,30 @@ jobs:
                     cache-to: type=gha,mode=max
 
             -   name: Smoke test image
-                run: docker run --rm caelum:smoke --version
+                run: |
+                    docker run --rm caelum:smoke --version
+                    docker run -d --name caelum-release-smoke -p 18080:8080 caelum:smoke
+                    trap 'docker rm -f caelum-release-smoke' EXIT
+                    for _ in $(seq 1 30); do
+                        if curl -fsS http://127.0.0.1:18080/healthz >/dev/null &&
+                            curl -fsS http://127.0.0.1:18080/readyz >/dev/null &&
+                            curl -fsS http://127.0.0.1:18080/metrics >/dev/null; then
+                            exit 0
+                        fi
+                        sleep 1
+                    done
+                    docker logs caelum-release-smoke
+                    exit 1
+
+            -   name: Prepare image tags
+                id: tags
+                run: |
+                    if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+                        echo "tags=ghcr.io/pplmx/caelum:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+                    else
+                        printf 'tags<<EOF\nghcr.io/pplmx/caelum:latest\nghcr.io/pplmx/caelum:%s\nEOF\n' \
+                            "${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+                    fi
 
             -   name: Build and push
                 uses: docker/build-push-action@v7
@@ -50,8 +73,6 @@ jobs:
                     provenance: mode=max
                     sbom: true
                     build-args: VERSION=${{ github.ref_name }}
-                    tags: |
-                        ghcr.io/pplmx/caelum:latest
-                        ghcr.io/pplmx/caelum:${{ github.ref_name }}
+                    tags: ${{ steps.tags.outputs.tags }}
                     cache-from: type=gha
                     cache-to: type=gha,mode=max

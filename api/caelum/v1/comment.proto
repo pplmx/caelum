@@ -15,6 +15,8 @@ message Comment {
   string content = 4;
   int32 rating = 5;
   optional string nickname = 6;
+  // Email is write-only: it is accepted on create and stored for moderation,
+  // but is never returned in API responses.
   optional string email = 7;
   optional string website = 8;
   google.protobuf.Timestamp created_at = 9;
@@ -64,10 +66,16 @@ message CreateCommentResponse {
 
 message GetCommentThreadRequest {
   uint32 id = 1 [(buf.validate.field).uint32.gt = 0];
+  optional uint32 page = 2 [(buf.validate.field).uint32.gte = 1];
+  optional uint32 page_size = 3 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 100
+  }];
 }
 
 message GetCommentThreadResponse {
   repeated Comment comments = 1;
+  uint32 total_count = 2;
 }
 
 message ListPostCommentsRequest {
