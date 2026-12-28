@@ -30,7 +30,7 @@ flowchart TB
 
 ```text
 api/caelum/v1/          Protobuf sources and generated Go HTTP/gRPC bindings
-cmd/caelum/          CLI entry point, logging/tracing setup, and Wire injector
+cmd/caelum/          CLI entry point, logging/tracing setup, and composition root
 configs/              Default runtime configuration
 docs/                 Architecture and design documentation
 internal/app/         Kratos application lifecycle and version metadata
@@ -53,10 +53,11 @@ Dependencies point inward: `service` depends on `biz` interfaces, `data`
 implements those interfaces, and `server` wires transports and middleware.
 Persistence models stay isolated in `internal/data/model` and are mapped to
 domain entities in the data package. `biz` owns domain invariants and
-cross-aggregate rules; `data` stays focused on persistence. Each package owns
-its Wire `ProviderSet`, keeping `cmd/caelum/wire.go` as a small composition
-root. Wire assembles the dependency graph and propagates database cleanup to the
-CLI entry point.
+cross-aggregate rules; `data` stays focused on persistence. Dependency
+construction is explicit in `cmd/caelum/app.go`, which composes repositories,
+use cases, services, and servers and propagates database cleanup to the CLI
+entry point. The graph is small enough that direct Go code is easier to follow
+and avoids reliance on archived code-generation tooling.
 
 ## Request lifecycle
 
@@ -335,7 +336,7 @@ Domain errors are translated at the data boundary:
   cause is preserved only for in-process callers and is not logged or traced.
 
 Deletes are hard deletes so unique name and slug constraints are released.
-Database cleanup is returned by the Wire provider and deferred by the CLI, so
+Database cleanup is returned by `data.NewDBConn` and deferred by the CLI, so
 connections close on both graceful shutdown and startup failures.
 
 ## Validation and invariants
@@ -369,7 +370,7 @@ gRPC behavior.
 - `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt,
   `go mod tidy -diff`, `golangci-lint` v2, Markdown linting with rumdl,
   PostgreSQL integration tests, Buf lint/format/breaking/generation drift
-  checks, Wire drift checks, `govulncheck`, and a container boot smoke test.
+  checks, `govulncheck`, and a container boot smoke test.
 
 ## Operations and deployment
 

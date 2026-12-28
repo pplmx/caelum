@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - use a proto-aware JSON codec compatible with Kratos v3's separated JSON codecs
 - redact SQL string literals in structured database logs and use UTC timestamps
 - move domain invariants into use cases, centralize config defaults, and share pagination/slug helpers
-- keep Wire provider sets and readiness contracts inside their owning packages
+- keep readiness contracts inside their owning packages
 - return consistent JSON errors for unknown routes and unsupported methods
 - upgrade Go to 1.27 and dependencies to current releases
 - use a multi-stage distroless Docker image
@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - redact cookies and API keys in structured logs and add a restrictive Content-Security-Policy header
 - update README and architecture documentation for migrations, metrics, and PostgreSQL testing
 - require Go 1.27.5 to include standard library security fixes
+- replace archived Google Wire with an explicit composition root in
+  `cmd/caelum/app.go` and remove generated Wire files and tool dependencies
 - move HTTP request ID, metrics, tracing, and access logging to filters so bind
   errors, routing errors, probes, and body-limit failures are covered
 - switch request body limiting to a single streaming read with a bounded decode

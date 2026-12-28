@@ -1,4 +1,4 @@
-.PHONY: help init tidy wire gen proto-tools proto proto-fmt proto-lint proto-check proto-breaking proto-gen fmt vet test lint md-check md-fmt vuln migrate image run build clean
+.PHONY: help init tidy gen proto-tools proto proto-fmt proto-lint proto-check proto-breaking proto-gen fmt vet test lint md-check md-fmt vuln migrate image run build clean
 .DEFAULT_GOAL := help
 
 APP_NAME=caelum
@@ -20,12 +20,8 @@ init:
 tidy:
 	@go mod tidy
 
-# regenerate wire injectors
-wire:
-	@go tool wire ./cmd/caelum
-
-# generate protobuf and wire code
-gen: proto-gen wire
+# generate protobuf code
+gen: proto-gen
 
 # install protobuf tooling
 proto-tools:

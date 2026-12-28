@@ -35,7 +35,6 @@ Technologies used:
 - [glebarez/sqlite](https://github.com/glebarez/sqlite) for pure-Go SQLite
 - [Cobra](https://github.com/spf13/cobra) for CLI
 - [Viper](https://github.com/spf13/viper) for configuration
-- [Wire](https://github.com/google/wire) for dependency injection
 - [Buf](https://buf.build/) for protobuf linting and code generation
 
 See [docs/architecture.md](docs/architecture.md) for project layout, request
@@ -116,9 +115,6 @@ make proto-tools
 make proto
 make proto-check
 make proto-breaking
-
-# regenerate Wire injectors after adding providers
-make wire
 
 # run the server
 make run

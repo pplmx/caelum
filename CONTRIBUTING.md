@@ -69,5 +69,6 @@ details in `internal/data`, and transport concerns in `internal/server` and
 - `make proto-breaking` checks protobuf compatibility against `main`.
 - `make md-check` runs rumdl over repository Markdown files.
 - `make md-fmt` formats Markdown files with rumdl.
-- `make wire` regenerates the Wire injectors after provider changes.
+- Dependency wiring is explicit in `cmd/caelum/app.go`; update it when adding or
+  changing constructors.
 - `make build` builds `bin/caelum` from `cmd/caelum`.

@@ -63,11 +63,6 @@ jobs:
                     make proto-gen
                     test -z "$(git status --porcelain -- api)"
 
-            -   name: Verify generated Wire code
-                run: |
-                    make wire
-                    test -z "$(git status --porcelain -- cmd/caelum/wire_gen.go)"
-
     test:
         runs-on: ubuntu-latest
         services:
