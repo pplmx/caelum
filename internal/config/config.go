@@ -18,7 +18,13 @@ type Config struct {
 	HTTP    HTTPConfig    `mapstructure:"http"`
 	GRPC    GRPCConfig    `mapstructure:"grpc"`
 	Log     LogConfig     `mapstructure:"log"`
+	Metrics MetricsConfig `mapstructure:"metrics"`
 	Tracing TracingConfig `mapstructure:"tracing"`
+}
+
+// MetricsConfig configures Prometheus metrics exposure.
+type MetricsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 // DBConfig configures the database connection and schema management.
@@ -166,6 +172,7 @@ func defaultConfig() Config {
 	cfg := Config{}.WithDefaults()
 	cfg.DB.AutoMigrate = true
 	cfg.DB.MaxIdleConns = 5
+	cfg.Metrics.Enabled = true
 	cfg.Tracing.Insecure = true
 	cfg.Tracing.SampleRatio = 1.0
 	return cfg
@@ -199,7 +206,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	if err := v.UnmarshalExact(&cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
 	normalize(&cfg)
@@ -234,6 +241,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("log.level", d.Log.Level)
 	v.SetDefault("log.format", d.Log.Format)
 	v.SetDefault("log.add_source", d.Log.AddSource)
+
+	v.SetDefault("metrics.enabled", d.Metrics.Enabled)
 
 	v.SetDefault("tracing.enabled", d.Tracing.Enabled)
 	v.SetDefault("tracing.service_name", d.Tracing.ServiceName)

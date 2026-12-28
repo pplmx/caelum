@@ -9,6 +9,7 @@ import (
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
 	"github.com/pplmx/caelum/internal/config"
+	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/service"
 )
 
@@ -16,6 +17,7 @@ import (
 func NewGRPCServer(
 	cfg *config.Config,
 	logger *slog.Logger,
+	metricsRegistry *metrics.Registry,
 	categoryService *service.CategoryService,
 	commentService *service.CommentService,
 	postService *service.PostService,
@@ -30,6 +32,9 @@ func NewGRPCServer(
 	middlewares := []kmiddleware.Middleware{requestID()}
 	if cfg != nil && cfg.Tracing.Enabled {
 		middlewares = append(middlewares, oteltracing.Server(oteltracing.WithTracerName("caelum")))
+	}
+	if cfg != nil && cfg.Metrics.Enabled && metricsRegistry != nil {
+		middlewares = append(middlewares, metricsRegistry.Middleware())
 	}
 	middlewares = append(middlewares,
 		requestLogging(logger),

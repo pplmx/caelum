@@ -6,8 +6,9 @@ Caelum is a Go 1.27 service exposing REST and gRPC APIs for posts, categories,
 tags, and comments. Its name combines Latin *caelum* (engraving chisel) with the
 southern constellation — crafted writing under the sky. It uses Kratos v3 as the
 transport and application lifecycle framework, protovalidate for request
-validation, GORM for persistence, the standard library `log/slog` for structured
-logging, and optional OpenTelemetry OTLP trace export.
+validation, GORM for persistence, goose for embedded versioned SQL migrations,
+the standard library `log/slog` for structured logging, Prometheus for metrics,
+and optional OpenTelemetry OTLP trace export.
 
 ```mermaid
 flowchart TB
@@ -20,6 +21,7 @@ flowchart TB
     Config[internal/config] --> App[internal/app + cmd/caelum]
     Logging[internal/logging] --> App
     Tracing[internal/tracing] --> App
+    Metrics[internal/metrics] --> Server
     App --> Server
     App --> Data
 ```
@@ -34,10 +36,12 @@ docs/                 Architecture and design documentation
 internal/app/         Kratos application lifecycle and version metadata
 internal/biz/         Domain entities, errors, validation, repository interfaces, use cases
 internal/config/      Typed configuration loading, validation, and defaults
-internal/data/        Database setup, GORM repositories, query logging, readiness checker
+internal/data/        Database setup, versioned migrations, GORM repositories, query logging, readiness checker
+internal/data/migrations/  Embedded goose SQL migrations for SQLite and PostgreSQL
 internal/data/model/  GORM persistence models
 internal/health/      Readiness checker port shared by servers and adapters
 internal/logging/     slog handler configuration
+internal/metrics/     Prometheus registry, request middleware, and HTTP handler
 internal/reqctx/      Request-scoped request ID and trace log attributes
 internal/server/      HTTP/gRPC servers, middleware, protobuf-aware JSON codec
 internal/service/     Handlers adapting use cases to the protobuf contract
@@ -82,18 +86,22 @@ sequenceDiagram
 HTTP request flow includes two layers:
 
 1. **HTTP filters**: security headers (`X-Content-Type-Options`,
-   `X-Frame-Options`, `Referrer-Policy`) and body size limiting
-   (`http.max_body_bytes`). Unknown routes and unsupported methods return JSON
-   Kratos errors instead of plain-text defaults.
+   `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy`) and body
+   size limiting (`http.max_body_bytes`). Both declared and chunked oversized
+   bodies return HTTP 413 `PAYLOAD_TOO_LARGE`. Unknown routes and unsupported
+   methods return JSON Kratos errors instead of plain-text defaults.
 2. **Service middleware** (HTTP and gRPC):
    1. Request ID generation/propagation (`X-Request-ID`) with validation of
       incoming IDs.
    2. Optional OpenTelemetry server span when `tracing.enabled` is true.
-   3. Structured request logging with operation, code, reason, latency, error,
+   3. Prometheus request metrics when `metrics.enabled` is true: request
+      count by kind/operation/code/reason, latency histogram, and in-flight
+      gauge.
+   4. Structured request logging with operation, code, reason, latency, error,
       request ID, and trace/span IDs. Request payloads are intentionally not
       logged.
-   4. Panic recovery using the application logger.
-   5. `validate.Validator` calling `protovalidate.Validate` for protobuf
+   5. Panic recovery using the application logger.
+   6. `validate.Validator` calling `protovalidate.Validate` for protobuf
       messages. Invalid requests map to HTTP 400 / gRPC InvalidArgument.
 
 ## API contract and code generation
@@ -158,6 +166,7 @@ environment overrides. Defaults are documented in `configs/config.yaml`:
 | `log.level` | `info` | `CAELUM_LOG_LEVEL` |
 | `log.format` | `text` | `CAELUM_LOG_FORMAT` |
 | `log.add_source` | `false` | `CAELUM_LOG_ADD_SOURCE` |
+| `metrics.enabled` | `true` | `CAELUM_METRICS_ENABLED` |
 | `tracing.enabled` | `false` | `CAELUM_TRACING_ENABLED` |
 | `tracing.service_name` | `caelum` | `CAELUM_TRACING_SERVICE_NAME` |
 | `tracing.endpoint` | `localhost:4317` | `CAELUM_TRACING_ENDPOINT` |
@@ -166,19 +175,21 @@ environment overrides. Defaults are documented in `configs/config.yaml`:
 
 Supported database drivers are `sqlite` and `postgres`. Logging levels are
 `debug`, `info`, `warn`, and `error`; formats are `text` and `json`.
-Configuration is validated at startup (driver, log settings, pool
-consistency, and tracing sample ratio). PostgreSQL pool settings are applied to
-the connection pool; SQLite uses a single connection for consistency. Set
-`db.auto_migrate=false` when schema changes are managed externally and run
-`caelum migrate` (or `make migrate`) as a separate deployment job to apply
-schema changes.
+Configuration decoding rejects unknown keys so typos fail startup instead of
+being ignored. Configuration is validated at startup (driver, log settings,
+pool consistency, and tracing sample ratio). PostgreSQL pool settings are
+applied to the connection pool; SQLite uses a single connection for
+consistency. `db.auto_migrate` applies pending embedded schema migrations on
+startup. Set `db.auto_migrate=false` when schema changes are managed externally
+and run `caelum migrate` (or `make migrate`) as a separate deployment job before
+starting the service.
 
 ## Logging
 
 `internal/logging` builds a `log/slog` logger through Kratos v3's handler
 decorators, including redaction for common secret keys (`password`, `token`,
-`secret`, `authorization`). The logger is installed as the slog default and
-attached to the Kratos application.
+`secret`, `authorization`, `cookie`, `api_key`, `apikey`). The logger is
+installed as the slog default and attached to the Kratos application.
 
 Log records include `service.name`/`service.version` attributes. Request
 middleware adds `request_id` from `X-Request-ID`, plus `trace_id`/`span_id` when
@@ -198,11 +209,21 @@ required during local development or tests.
 ## Persistence
 
 `internal/data.NewDBConn` opens SQLite or PostgreSQL with GORM error
-translation, UTC timestamps, configurable AutoMigrate, and a structured GORM
-logger. SQLite uses a single connection with `busy_timeout` and foreign-key
-enforcement, avoiding write contention and keeping in-memory databases attached
-to one connection. PostgreSQL uses configurable bounded connection pool
-settings. Driver names are strict: only `sqlite` and `postgres` are accepted.
+translation, UTC timestamps, a structured GORM logger, and a startup ping that
+fails fast on connectivity or permission errors. SQLite uses a single
+connection with `busy_timeout`, foreign-key enforcement, and for file databases
+WAL journal mode with `synchronous=NORMAL`; this avoids write contention and
+keeps in-memory databases attached to one connection. PostgreSQL uses
+configurable bounded connection pool settings. Driver names are strict: only
+`sqlite` and `postgres` are accepted.
+
+Schema changes are versioned SQL migrations embedded in the binary under
+`internal/data/migrations/{sqlite,postgres}` and applied by goose. The applied
+version is tracked in `goose_db_version`; applying migrations is idempotent,
+and `caelum migrate` runs only pending migrations. GORM AutoMigrate is no
+longer used, so schema changes are reviewable, deterministic, and identical
+across environments and both database engines. The initial schema includes
+query-aligned composite indexes for post and comment listings.
 
 The schema is normalized around `posts`, `categories`, `tags`, `post_tags`,
 and `comments`. Foreign keys enforce referential integrity: deleting a post
@@ -240,14 +261,17 @@ gRPC behavior.
 
 - `internal/biz`, `internal/config`, `internal/data`, `internal/logging`,
   `internal/reqctx`, `internal/service`, and `internal/tracing` contain focused
-  unit tests, including slug fuzz seeds, config validation, SQL redaction, and
-  error mapping.
-- `test/` contains end-to-end HTTP and gRPC tests using `httptest` and in-memory
-  SQLite, covering success, validation, not-found, conflict, pagination,
-  cascading deletes, codec behavior, request IDs, security headers, body limits,
-  routing errors, health/readiness endpoints, and protojson.
-- `make test` runs with `-race -shuffle=on`; CI also runs `go vet`,
-  golangci-lint v2 (including modernize, sloglint, gosec, errorlint), Buf
+  unit tests, including slug fuzz seeds, config validation, strict decoding,
+  SQL redaction, SQLite pragma/migration tests, and error mapping.
+- `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,
+  covering success, validation, not-found, conflict, pagination, cascading
+  deletes, codec behavior, request IDs, security headers, body limits (declared
+  and chunked), routing errors, health/readiness, Prometheus metrics, and
+  protojson. Setting `CAELUM_TEST_POSTGRES_DSN` runs the same suite against
+  PostgreSQL with an isolated schema per test.
+- `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt and
+  `go mod tidy -diff` checks, PostgreSQL integration tests, golangci-lint v2
+  (including modernize, sloglint, gosec, errorlint), Buf
   lint/format/generation drift checks, `govulncheck`, and a container build
   smoke test.
 
@@ -260,6 +284,10 @@ SQLite persistence (`CAELUM_DB_DSN=/data/caelum.db`), exposes ports 8080 and
 
 - `GET /healthz` for process liveness.
 - `GET /readyz` for database readiness (pings the database with a 2s timeout).
+- `GET /metrics` for Prometheus scraping when `metrics.enabled` is true, with
+  Go runtime/process collectors and `caelum_server_requests_total`,
+  `caelum_server_request_duration_seconds`, and
+  `caelum_server_requests_in_flight` request metrics.
 - The Kratos gRPC health service.
 
 HTTP requests are bounded by configured read-header, read, write, idle, and
@@ -267,9 +295,11 @@ handler timeouts plus a maximum body size. The process handles `SIGINT`,
 `SIGTERM`, and `SIGQUIT`, stops servers gracefully, then closes the database and
 flushes tracing in deferred cleanup.
 
-A dedicated `caelum migrate` subcommand loads the same configuration, forces
-schema migration, logs completion, and closes the database connection. Use it
-as a pre-deploy job when `db.auto_migrate=false` is set on application pods.
+A dedicated `caelum migrate` subcommand loads the same configuration, applies
+all pending versioned migrations, logs completion, and closes the database
+connection. Use it as a pre-deploy job when `db.auto_migrate=false` is set on
+application pods. Protect `/metrics` at the ingress or service mesh if metrics
+should not be publicly reachable.
 
 Authentication and authorization are intentionally not part of this service;
 deploy behind an authenticated gateway or add an identity-aware middleware

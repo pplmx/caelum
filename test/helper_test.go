@@ -8,18 +8,29 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
+	"github.com/jackc/pgx/v5"
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/config"
 	"github.com/pplmx/caelum/internal/data"
+	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/server"
 	"github.com/pplmx/caelum/internal/service"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
+
+const postgresTestDSNEnv = "CAELUM_TEST_POSTGRES_DSN"
+
+var testSchemaSeq atomic.Uint64
 
 type testEnv struct {
 	t          *testing.T
@@ -35,18 +46,17 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	logger := slog.New(slog.DiscardHandler)
+	return newTestEnvWithConfig(t, nil)
+}
 
-	dsnName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	cfg := &config.Config{
-		DB: config.DBConfig{
-			Driver:      "sqlite",
-			DSN:         fmt.Sprintf("file:%s?mode=memory&cache=shared", dsnName),
-			AutoMigrate: true,
-		},
-		HTTP: config.HTTPConfig{Addr: ":0", Timeout: 5 * time.Second},
-		GRPC: config.GRPCConfig{Addr: ":0", Timeout: 5 * time.Second},
+func newTestEnvWithConfig(t *testing.T, mutate func(*config.Config)) *testEnv {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	cfg := newTestConfig(t)
+	if mutate != nil {
+		mutate(cfg)
 	}
+
 	gormDB, cleanup, err := data.NewDBConn(cfg, logger)
 	if err != nil {
 		t.Fatalf("NewDBConn() error = %v", err)
@@ -66,10 +76,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	tagSvc := service.NewTagService(tagUC)
 	commentSvc := service.NewCommentService(commentUC)
 
+	metricsRegistry := metrics.New()
 	httpSrv := server.NewHTTPServer(
 		cfg,
 		logger,
 		data.NewDBChecker(gormDB),
+		metricsRegistry,
 		categorySvc,
 		commentSvc,
 		postSvc,
@@ -77,7 +89,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	)
 	ts := httptest.NewServer(httpSrv)
 	t.Cleanup(ts.Close)
-	grpcSrv := server.NewGRPCServer(cfg, logger, categorySvc, commentSvc, postSvc, tagSvc)
+	grpcSrv := server.NewGRPCServer(cfg, logger, metricsRegistry, categorySvc, commentSvc, postSvc, tagSvc)
 
 	return &testEnv{
 		t:          t,
@@ -90,6 +102,74 @@ func newTestEnv(t *testing.T) *testEnv {
 		tagUC:      tagUC,
 		commentUC:  commentUC,
 	}
+}
+
+func newTestConfig(t *testing.T) *config.Config {
+	t.Helper()
+	if dsn := strings.TrimSpace(os.Getenv(postgresTestDSNEnv)); dsn != "" {
+		return newPostgresTestConfig(t, dsn)
+	}
+
+	dsnName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+	return &config.Config{
+		DB: config.DBConfig{
+			Driver:      "sqlite",
+			DSN:         fmt.Sprintf("file:%s?mode=memory&cache=shared", dsnName),
+			AutoMigrate: true,
+		},
+		HTTP: config.HTTPConfig{Addr: ":0", Timeout: 5 * time.Second},
+		GRPC: config.GRPCConfig{Addr: ":0", Timeout: 5 * time.Second},
+	}
+}
+
+func newPostgresTestConfig(t *testing.T, adminDSN string) *config.Config {
+	t.Helper()
+	admin, err := gorm.Open(
+		postgres.Open(adminDSN),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatalf("open postgres admin connection: %v", err)
+	}
+	schema := fmt.Sprintf("caelum_test_%d_%d", os.Getpid(), testSchemaSeq.Add(1))
+	if err := admin.Exec("CREATE SCHEMA " + pgx.Identifier{schema}.Sanitize()).Error; err != nil {
+		t.Fatalf("create postgres test schema: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := admin.Exec("DROP SCHEMA IF EXISTS " + pgx.Identifier{schema}.Sanitize() + " CASCADE").Error; err != nil {
+			t.Logf("drop postgres test schema %s: %v", schema, err)
+		}
+		if sqlDB, err := admin.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	schemaDSN, err := postgresDSNWithSearchPath(adminDSN, schema)
+	if err != nil {
+		t.Fatalf("derive postgres test DSN: %v", err)
+	}
+	return &config.Config{
+		DB: config.DBConfig{
+			Driver:       "postgres",
+			DSN:          schemaDSN,
+			AutoMigrate:  true,
+			MaxOpenConns: 5,
+			MaxIdleConns: 2,
+		},
+		HTTP: config.HTTPConfig{Addr: ":0", Timeout: 5 * time.Second},
+		GRPC: config.GRPCConfig{Addr: ":0", Timeout: 5 * time.Second},
+	}
+}
+
+func postgresDSNWithSearchPath(dsn, schema string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("%s must be a postgres URL", postgresTestDSNEnv)
+	}
+	query := u.Query()
+	query.Set("search_path", schema)
+	u.RawQuery = query.Encode()
+	return u.String(), nil
 }
 
 func (e *testEnv) createCategory(name string) *biz.Category {

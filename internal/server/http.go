@@ -11,6 +11,7 @@ import (
 	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
 	"github.com/pplmx/caelum/internal/config"
 	"github.com/pplmx/caelum/internal/health"
+	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/service"
 )
 
@@ -19,6 +20,7 @@ func NewHTTPServer(
 	cfg *config.Config,
 	logger *slog.Logger,
 	checker health.Checker,
+	metricsRegistry *metrics.Registry,
 	categoryService *service.CategoryService,
 	commentService *service.CommentService,
 	postService *service.PostService,
@@ -33,6 +35,10 @@ func NewHTTPServer(
 	middlewares := []kmiddleware.Middleware{requestID()}
 	if cfg != nil && cfg.Tracing.Enabled {
 		middlewares = append(middlewares, oteltracing.Server(oteltracing.WithTracerName("caelum")))
+	}
+	metricsEnabled := cfg != nil && cfg.Metrics.Enabled && metricsRegistry != nil
+	if metricsEnabled {
+		middlewares = append(middlewares, metricsRegistry.Middleware())
 	}
 	middlewares = append(middlewares,
 		requestLogging(logger),
@@ -56,6 +62,9 @@ func NewHTTPServer(
 
 	srv.HandleFunc("/healthz", healthHandler())
 	srv.HandleFunc("/readyz", readinessHandler(checker))
+	if metricsEnabled {
+		srv.HandleFunc("/metrics", metricsRegistry.Handler().ServeHTTP)
+	}
 
 	caelumv1.RegisterCategoryServiceHTTPServer(srv, categoryService)
 	caelumv1.RegisterCommentServiceHTTPServer(srv, commentService)

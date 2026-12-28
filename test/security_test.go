@@ -29,9 +29,10 @@ func TestRequestIDAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("X-Request-ID = %q, want req-123_abc.def", got)
 	}
 	headers := map[string]string{
-		"X-Content-Type-Options": "nosniff",
-		"X-Frame-Options":        "DENY",
-		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 	}
 	for key, want := range headers {
 		if got := resp.Header.Get(key); got != want {
@@ -73,6 +74,34 @@ func TestBodyLimit(t *testing.T) {
 	}
 	if body["reason"] != "PAYLOAD_TOO_LARGE" {
 		t.Fatalf("oversized body reason = %v, want PAYLOAD_TOO_LARGE", body["reason"])
+	}
+}
+
+func TestChunkedBodyLimit(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+
+	payload := `{"title":"Too large","content":"` + strings.Repeat("a", 1<<20+1024) + `"}`
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		env.httpServer.URL+"/api/v1/posts",
+		strings.NewReader(payload),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/v1/posts: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("chunked oversized body status = %d, want 413, body = %q", resp.StatusCode, body)
 	}
 }
 

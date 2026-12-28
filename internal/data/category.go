@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"time"
 
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/data/model"
@@ -26,16 +27,20 @@ func (r *categoryRepository) CreateCategory(ctx context.Context, category *biz.C
 }
 
 func (r *categoryRepository) UpdateCategory(ctx context.Context, category *biz.Category) (*biz.Category, error) {
-	var m model.Category
-	if err := r.db.WithContext(ctx).First(&m, category.ID).Error; err != nil {
-		return nil, translateError(err)
+	result := r.db.WithContext(ctx).Model(&model.Category{}).
+		Where("id = ?", category.ID).
+		Updates(map[string]any{
+			"name":       category.Name,
+			"slug":       category.Slug,
+			"updated_at": time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return nil, translateError(result.Error)
 	}
-	m.Name = category.Name
-	m.Slug = category.Slug
-	if err := r.db.WithContext(ctx).Save(&m).Error; err != nil {
-		return nil, translateError(err)
+	if result.RowsAffected == 0 {
+		return nil, biz.ErrNotFound
 	}
-	return categoryFromModel(&m), nil
+	return r.GetCategoryByID(ctx, category.ID)
 }
 
 func (r *categoryRepository) GetCategoryByID(ctx context.Context, id uint32) (*biz.Category, error) {

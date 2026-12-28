@@ -43,12 +43,16 @@ func requestLogging(logger *slog.Logger) middleware.Middleware {
 			reply, err = handler(ctx, req)
 
 			code := kerrors.Code(err)
+			reason := "OK"
+			if err != nil {
+				reason = kerrors.Reason(err)
+			}
 			attrs := []slog.Attr{
 				slog.String("kind", "server"),
 				slog.String("component", kind),
 				slog.String("operation", operation),
 				slog.Int("code", code),
-				slog.String("reason", kerrors.Reason(err)),
+				slog.String("reason", reason),
 				slog.Float64("latency", time.Since(start).Seconds()),
 			}
 			attrs = append(attrs, reqctx.LogAttrs(ctx)...)

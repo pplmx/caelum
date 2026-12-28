@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -20,6 +23,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -27,17 +31,43 @@ func securityHeaders(next http.Handler) http.Handler {
 func requestBodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body != nil {
-				if r.ContentLength > maxBytes {
+			if r.Body == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.ContentLength > maxBytes {
+				khttp.DefaultErrorEncoder(
+					w,
+					r,
+					kerrors.New(http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", maxRequestBodyErrMsg),
+				)
+				return
+			}
+
+			original := r.Body
+			data, err := io.ReadAll(http.MaxBytesReader(w, original, maxBytes))
+			_ = original.Close()
+			if err != nil {
+				if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 					khttp.DefaultErrorEncoder(
 						w,
 						r,
-						kerrors.New(http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", maxRequestBodyErrMsg),
+						kerrors.New(
+							http.StatusRequestEntityTooLarge,
+							"PAYLOAD_TOO_LARGE",
+							maxRequestBodyErrMsg,
+						),
 					)
 					return
 				}
-				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+				khttp.DefaultErrorEncoder(
+					w,
+					r,
+					kerrors.BadRequest("BAD_REQUEST", "failed to read request body"),
+				)
+				return
 			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
 			next.ServeHTTP(w, r)
 		})
 	}

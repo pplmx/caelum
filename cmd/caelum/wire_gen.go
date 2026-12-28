@@ -12,6 +12,7 @@ import (
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/config"
 	"github.com/pplmx/caelum/internal/data"
+	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/server"
 	"github.com/pplmx/caelum/internal/service"
 	"log/slog"
@@ -26,6 +27,7 @@ func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), erro
 		return nil, nil, err
 	}
 	checker := data.NewDBChecker(db)
+	registry := metrics.New()
 	categoryRepo := data.NewCategoryRepository(db)
 	categoryUseCase := biz.NewCategoryUseCase(categoryRepo)
 	categoryService := service.NewCategoryService(categoryUseCase)
@@ -38,8 +40,8 @@ func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), erro
 	postService := service.NewPostService(postUseCase)
 	tagUseCase := biz.NewTagUseCase(tagRepo)
 	tagService := service.NewTagService(tagUseCase)
-	httpServer := server.NewHTTPServer(cfg, logger, checker, categoryService, commentService, postService, tagService)
-	grpcServer := server.NewGRPCServer(cfg, logger, categoryService, commentService, postService, tagService)
+	httpServer := server.NewHTTPServer(cfg, logger, checker, registry, categoryService, commentService, postService, tagService)
+	grpcServer := server.NewGRPCServer(cfg, logger, registry, categoryService, commentService, postService, tagService)
 	kratosApp := app.New(logger, httpServer, grpcServer)
 	return kratosApp, func() {
 		cleanup()

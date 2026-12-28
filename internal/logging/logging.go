@@ -34,7 +34,9 @@ func New(cfg config.LogConfig, w io.Writer) (*slog.Logger, error) {
 		kratoslog.WithFormat(format),
 		kratoslog.WithLevel(level),
 		kratoslog.WithAddSource(cfg.AddSource),
-		kratoslog.WithFilter(kratoslog.FilterKey("password", "token", "secret", "authorization")),
+		kratoslog.WithFilter(kratoslog.FilterKey(
+			"password", "token", "secret", "authorization", "cookie", "api_key", "apikey",
+		)),
 	)
 	return kratoslog.NewLogger(handler), nil
 }

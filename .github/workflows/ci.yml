@@ -25,6 +25,12 @@ jobs:
                 with:
                     go-version-file: go.mod
 
+            -   name: Check Go formatting
+                run: test -z "$(gofmt -l cmd internal test)"
+
+            -   name: Check Go modules are tidy
+                run: go mod tidy -diff
+
             -   name: Lint
                 uses: golangci/golangci-lint-action@v10
                 with:
@@ -43,6 +49,20 @@ jobs:
 
     test:
         runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:17-alpine
+                env:
+                    POSTGRES_USER: caelum
+                    POSTGRES_PASSWORD: caelum
+                    POSTGRES_DB: caelum_test
+                ports:
+                    -   5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U caelum -d caelum_test"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
         steps:
             -   uses: actions/checkout@v7
 
@@ -56,6 +76,11 @@ jobs:
 
             -   name: Test
                 run: make test
+
+            -   name: Test PostgreSQL integration
+                env:
+                    CAELUM_TEST_POSTGRES_DSN: postgres://caelum:caelum@localhost:5432/caelum_test?sslmode=disable
+                run: go test -race -shuffle=on -count=1 ./test/...
 
     vulnerability:
         runs-on: ubuntu-latest

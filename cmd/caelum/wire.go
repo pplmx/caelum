@@ -11,6 +11,7 @@ import (
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/config"
 	"github.com/pplmx/caelum/internal/data"
+	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/server"
 	"github.com/pplmx/caelum/internal/service"
 )
@@ -21,6 +22,7 @@ func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), erro
 		app.New,
 		biz.ProviderSet,
 		data.ProviderSet,
+		metrics.ProviderSet,
 		server.ProviderSet,
 		service.ProviderSet,
 	))

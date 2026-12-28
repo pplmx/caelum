@@ -24,6 +24,8 @@ log:
     level: info # debug | info | warn | error
     format: text # text | json
     add_source: false
+metrics:
+    enabled: true # expose Prometheus metrics at /metrics
 tracing:
     enabled: false
     service_name: caelum

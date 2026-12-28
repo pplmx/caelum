@@ -23,9 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - add architecture documentation, fuzz tests, `govulncheck`, and CI security checks
 - add request ID propagation, security headers, body limits, server timeouts, and readiness checks
 - add optional OpenTelemetry OTLP tracing with graceful shutdown
-- add configurable database pool settings and AutoMigrate toggle
+- add configurable database pool settings and migration-on-start toggle
 - add CI container build verification and SBOM/provenance attestations
 - add a `caelum migrate` subcommand and health checker port
+- add embedded versioned goose SQL migrations for SQLite and PostgreSQL
+- add Prometheus `/metrics` endpoint and HTTP/gRPC request metrics middleware
+- add PostgreSQL integration test suite and CI database service
+- add startup database ping, SQLite WAL journaling, and query-aligned indexes
 
 ### Changed
 
@@ -49,7 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - return consistent JSON errors for unknown routes and unsupported methods
 - upgrade Go to 1.27 and dependencies to current releases
 - use a multi-stage distroless Docker image
-- expand CI with concurrency control, vet, shuffled race tests, and proto drift checks
+- expand CI with concurrency control, vet, shuffled race tests, proto drift checks, formatting, module tidiness, and PostgreSQL integration tests
+- make category and tag updates single-statement atomic updates
+- reject unknown configuration keys during decoding
+- handle chunked oversized request bodies as HTTP 413
+- redact cookies and API keys in structured logs and add a restrictive Content-Security-Policy header
+- update README and architecture documentation for migrations, metrics, and PostgreSQL testing
 
 ### Fixed
 
@@ -61,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove soft-delete conflicts with unique name and slug constraints
 - fix the Compose file and Docker release workflow
 - reject incomplete post updates and map context cancellation/timeouts consistently
+- use a database health ping at startup instead of failing lazily on the first query
 
 ### Removed
 

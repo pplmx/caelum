@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,20 +10,26 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/pplmx/caelum/internal/config"
-	"github.com/pplmx/caelum/internal/data/model"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// NewDBConn opens the configured database, optionally migrates the schema, and
-// returns a cleanup function that closes the connection pool.
+const (
+	startupPingTimeout = 5 * time.Second
+	migrationTimeout   = time.Minute
+)
+
+// NewDBConn opens the configured database, verifies connectivity, optionally
+// applies pending versioned migrations, and returns a cleanup function that
+// closes the connection pool.
 func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error) {
 	if cfg == nil {
 		return nil, nil, errors.New("database config is required")
 	}
 
 	dbCfg := cfg.DB.WithDefaults()
-	db, err := connect(dbCfg, logger)
+	driver := normalizeDriver(dbCfg.Driver)
+	db, err := connect(dbCfg, driver, logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -30,23 +37,37 @@ func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error
 		closeDB(db)
 	}
 
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), startupPingTimeout)
+	err = pingDB(pingCtx, db)
+	cancelPing()
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("ping database: %w", err)
+	}
+
 	if dbCfg.AutoMigrate {
-		tables := []any{
-			&model.Category{},
-			&model.Tag{},
-			&model.Post{},
-			&model.PostTag{},
-			&model.Comment{},
-		}
-		if err := db.AutoMigrate(tables...); err != nil {
+		migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), migrationTimeout)
+		applied, migrateErr := migrate(migrateCtx, db, driver)
+		cancelMigrate()
+		if migrateErr != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("auto migrate: %w", err)
+			return nil, nil, fmt.Errorf("auto migrate: %w", migrateErr)
+		}
+		if logger != nil && applied > 0 {
+			logger.Info("database migrations applied",
+				slog.String("driver", driver),
+				slog.Int("count", applied),
+			)
 		}
 	}
 	return db, cleanup, nil
 }
 
-func connect(dbCfg config.DBConfig, logger *slog.Logger) (*gorm.DB, error) {
+func normalizeDriver(driver string) string {
+	return strings.ToLower(strings.TrimSpace(driver))
+}
+
+func connect(dbCfg config.DBConfig, driver string, logger *slog.Logger) (*gorm.DB, error) {
 	gormConfig := &gorm.Config{
 		TranslateError: true,
 		Logger:         newGormLogger(logger),
@@ -54,7 +75,7 @@ func connect(dbCfg config.DBConfig, logger *slog.Logger) (*gorm.DB, error) {
 			return time.Now().UTC()
 		},
 	}
-	switch strings.ToLower(strings.TrimSpace(dbCfg.Driver)) {
+	switch driver {
 	case "sqlite":
 		return connectSQLite(dbCfg.DSN, gormConfig)
 	case "postgres":
@@ -62,6 +83,14 @@ func connect(dbCfg config.DBConfig, logger *slog.Logger) (*gorm.DB, error) {
 	default:
 		return nil, fmt.Errorf("unsupported database driver %q", dbCfg.Driver)
 	}
+}
+
+func pingDB(ctx context.Context, db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
 }
 
 func connectSQLite(dsn string, gormConfig *gorm.Config) (*gorm.DB, error) {
@@ -92,6 +121,14 @@ func withSQLitePragmas(dsn string) string {
 	if !strings.Contains(dsn, "_pragma=foreign_keys") {
 		pragmas = append(pragmas, "_pragma=foreign_keys(1)")
 	}
+	if !isSQLiteMemory(dsn) {
+		if !strings.Contains(dsn, "_pragma=journal_mode") {
+			pragmas = append(pragmas, "_pragma=journal_mode(WAL)")
+		}
+		if !strings.Contains(dsn, "_pragma=synchronous") {
+			pragmas = append(pragmas, "_pragma=synchronous(NORMAL)")
+		}
+	}
 	if len(pragmas) == 0 {
 		return dsn
 	}
@@ -100,6 +137,12 @@ func withSQLitePragmas(dsn string) string {
 		separator = "&"
 	}
 	return dsn + separator + strings.Join(pragmas, "&")
+}
+
+func isSQLiteMemory(dsn string) bool {
+	return dsn == ":memory:" ||
+		strings.Contains(dsn, ":memory:") ||
+		strings.Contains(dsn, "mode=memory")
 }
 
 func connectPostgres(dbCfg config.DBConfig, gormConfig *gorm.Config) (*gorm.DB, error) {

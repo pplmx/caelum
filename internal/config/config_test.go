@@ -48,6 +48,33 @@ func TestLoadDefaults(t *testing.T) {
 		cfg.Tracing.SampleRatio != 1.0 {
 		t.Fatalf("unexpected tracing config: %+v", cfg.Tracing)
 	}
+	if !cfg.Metrics.Enabled {
+		t.Fatal("Metrics.Enabled = false, want true")
+	}
+}
+
+func TestLoadMetricsEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CAELUM_METRICS_ENABLED", "false")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Metrics.Enabled {
+		t.Fatal("Metrics.Enabled = true, want false from environment")
+	}
+}
+
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("http:\n  address: \":8080\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() expected error for unknown config key")
+	}
 }
 
 func TestLoadFileAndEnv(t *testing.T) {
@@ -77,6 +104,8 @@ log:
   level: warn
   format: json
   add_source: true
+metrics:
+  enabled: false
 tracing:
   enabled: true
   service_name: caelum-test
@@ -116,6 +145,9 @@ tracing:
 	}
 	if cfg.Log.Level != "debug" || cfg.Log.Format != "json" || !cfg.Log.AddSource {
 		t.Fatalf("unexpected log config: %+v", cfg.Log)
+	}
+	if cfg.Metrics.Enabled {
+		t.Fatal("Metrics.Enabled = true, want false from file")
 	}
 	if !cfg.Tracing.Enabled || cfg.Tracing.ServiceName != "caelum-test" ||
 		cfg.Tracing.Endpoint != "collector:4317" || cfg.Tracing.Insecure ||

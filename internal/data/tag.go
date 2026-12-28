@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"time"
 
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/data/model"
@@ -26,16 +27,20 @@ func (r *tagRepository) CreateTag(ctx context.Context, tag *biz.Tag) (*biz.Tag, 
 }
 
 func (r *tagRepository) UpdateTag(ctx context.Context, tag *biz.Tag) (*biz.Tag, error) {
-	var m model.Tag
-	if err := r.db.WithContext(ctx).First(&m, tag.ID).Error; err != nil {
-		return nil, translateError(err)
+	result := r.db.WithContext(ctx).Model(&model.Tag{}).
+		Where("id = ?", tag.ID).
+		Updates(map[string]any{
+			"name":       tag.Name,
+			"slug":       tag.Slug,
+			"updated_at": time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return nil, translateError(result.Error)
 	}
-	m.Name = tag.Name
-	m.Slug = tag.Slug
-	if err := r.db.WithContext(ctx).Save(&m).Error; err != nil {
-		return nil, translateError(err)
+	if result.RowsAffected == 0 {
+		return nil, biz.ErrNotFound
 	}
-	return tagFromModel(&m), nil
+	return r.GetTagByID(ctx, tag.ID)
 }
 
 func (r *tagRepository) GetTagByID(ctx context.Context, id uint32) (*biz.Tag, error) {
