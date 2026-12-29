@@ -368,9 +368,11 @@ SQLite persistence (`CAELUM_DB_DSN=/data/caelum.db`), exposes ports 8080 and
 HTTP responses include `Cache-Control: no-store` in addition to security
 headers. HTTP request bodies are limited by `http.max_body_bytes` without
 duplicate buffering, and requests are bounded by configured read-header, read,
-write, idle, and handler timeouts. The Kratos server handles `SIGINT`,
-`SIGTERM`, and `SIGQUIT` for graceful shutdown; deferred cleanup then closes
-the database and flushes tracing.
+write, idle, and handler timeouts. The process handles `SIGINT`, `SIGTERM`,
+and `SIGQUIT` by stopping Kratos gracefully while preserving in-flight request
+contexts; deferred cleanup then closes the database and flushes tracing. A
+second signal restores the default termination behavior for an immediate
+shutdown.
 
 A dedicated `caelum migrate` subcommand loads the same configuration, applies
 all pending versioned migrations, logs completion, and closes the database
@@ -378,11 +380,11 @@ connection. Use it as a pre-deploy job when `db.auto_migrate=false` is set on
 application pods. `caelum migrate status [--json] [--check]` reports applied and
 pending embedded migrations, with `--check` exiting non-zero when pending work
 exists; `caelum migrate --dry-run` previews pending migrations without applying
-them. CLI commands use a signal-aware context (`SIGINT`/`SIGTERM`) so pings and
-migration operations can be canceled cleanly. Protect `/metrics` at the ingress
-or service mesh if metrics should not be publicly reachable. The Kratos
-Channelz admin service is blocked with a gRPC middleware; reflection remains
-controlled by `grpc.reflection`.
+them. CLI commands use a signal-aware context (`SIGINT`, `SIGTERM`, `SIGQUIT`)
+so pings and migration operations can be canceled cleanly. Protect `/metrics`
+at the ingress or service mesh if metrics should not be publicly reachable. The
+Kratos Channelz admin service is blocked with a gRPC middleware; reflection
+remains controlled by `grpc.reflection`.
 SQLite readiness probes share the single connection pool and can be delayed
 under long-running queries; use PostgreSQL for multi-instance deployments.
 

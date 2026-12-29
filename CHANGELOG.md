@@ -110,8 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Cache-Control: no-store`
 - no longer log request payloads or internal error causes during panic recovery
   and request processing
-- make migration status inspection read-only on fresh databases, restore HTTP
-  read deadlines after body decoding, and reject unitless zero durations
+- make migration status inspection read-only and reject zero or unitless
+  durations
 - normalize Prometheus reason labels for raw gRPC status errors and avoid
   duplicate log context attributes
 

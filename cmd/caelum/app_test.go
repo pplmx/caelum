@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-kratos/kratos/v3"
 	"github.com/pplmx/caelum/internal/config"
 )
 
@@ -52,5 +54,23 @@ func TestInitAppHonorsCanceledContext(t *testing.T) {
 	}
 	if application != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("initApp(canceled) = (%v, %v), want (nil, context.Canceled)", application, err)
+	}
+}
+
+func TestRunApplicationStopsOnContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	application := kratos.New(kratos.Signal())
+	done := make(chan error, 1)
+	go func() {
+		done <- runApplication(ctx, application)
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runApplication() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runApplication() did not stop after context cancellation")
 	}
 }

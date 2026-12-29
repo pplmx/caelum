@@ -14,9 +14,9 @@ import (
 func TestHTTPReadTimeoutClosesSlowBody(t *testing.T) {
 	t.Parallel()
 	env := newTestEnvWithConfig(t, func(cfg *config.Config) {
-		cfg.HTTP.ReadHeaderTimeout = 500 * time.Millisecond
-		cfg.HTTP.ReadTimeout = 500 * time.Millisecond
-		cfg.HTTP.WriteTimeout = 500 * time.Millisecond
+		cfg.HTTP.ReadHeaderTimeout = 2 * time.Second
+		cfg.HTTP.ReadTimeout = 300 * time.Millisecond
+		cfg.HTTP.WriteTimeout = 5 * time.Second
 	})
 
 	addr := strings.TrimPrefix(env.httpServer.URL, "http://")
@@ -39,7 +39,11 @@ func TestHTTPReadTimeoutClosesSlowBody(t *testing.T) {
 
 	start := time.Now()
 	_, _ = io.ReadAll(conn)
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	elapsed := time.Since(start)
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("connection closed before ReadTimeout elapsed: %s", elapsed)
+	}
+	if elapsed > 1500*time.Millisecond {
 		t.Fatalf("server did not enforce ReadTimeout: connection stayed open for %s", elapsed)
 	}
 }

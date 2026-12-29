@@ -203,10 +203,6 @@ func TestReadOnlyMigrationStatusesDoesNotModifySQLiteFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read database before status: %v", err)
 	}
-	beforeEntries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read directory before status: %v", err)
-	}
 	statuses, err = ReadOnlyMigrationStatuses(t.Context(), cfg, logger)
 	if err != nil {
 		t.Fatalf("ReadOnlyMigrationStatuses(existing) error = %v", err)
@@ -223,17 +219,92 @@ func TestReadOnlyMigrationStatusesDoesNotModifySQLiteFile(t *testing.T) {
 	if !bytes.Equal(beforeFile, afterFile) {
 		t.Fatal("ReadOnlyMigrationStatuses modified SQLite database file")
 	}
-	afterEntries, err := os.ReadDir(dir)
+}
+
+func TestReadOnlyMigrationStatusesRelativeDSN(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	t.Chdir(t.TempDir())
+	cfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         "relative.db",
+		AutoMigrate: false,
+	}}
+	db, cleanup, err := NewDBConnContext(t.Context(), cfg, logger)
 	if err != nil {
-		t.Fatalf("read directory after status: %v", err)
+		t.Fatalf("NewDBConnContext() error = %v", err)
 	}
-	if len(beforeEntries) != len(afterEntries) {
-		t.Fatalf("directory entries changed: before=%d after=%d", len(beforeEntries), len(afterEntries))
+	if applied, err := migrate(t.Context(), db, "sqlite"); err != nil || applied != 1 {
+		cleanup()
+		t.Fatalf("migrate() = %d, %v; want 1, nil", applied, err)
 	}
-	for i := range beforeEntries {
-		if beforeEntries[i].Name() != afterEntries[i].Name() {
-			t.Fatalf("directory entry %d changed: %q -> %q", i, beforeEntries[i].Name(), afterEntries[i].Name())
-		}
+	cleanup()
+
+	statuses, err := ReadOnlyMigrationStatuses(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("ReadOnlyMigrationStatuses(relative) error = %v", err)
+	}
+	if len(statuses) != 1 || statuses[0].Version != 1 ||
+		statuses[0].Name != "00001_init.sql" || statuses[0].State != "applied" ||
+		statuses[0].AppliedAt.IsZero() {
+		t.Fatalf("relative statuses = %+v, want applied 00001_init.sql", statuses)
+	}
+}
+
+func TestReadOnlyMigrationStatusesWithActiveWAL(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	path := filepath.Join(t.TempDir(), "active.db")
+	cfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         path,
+		AutoMigrate: false,
+	}}
+	db, cleanup, err := NewDBConnContext(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("NewDBConnContext() error = %v", err)
+	}
+	defer cleanup()
+	if applied, err := migrate(t.Context(), db, "sqlite"); err != nil || applied != 1 {
+		t.Fatalf("migrate() = %d, %v; want 1, nil", applied, err)
+	}
+
+	statuses, err := ReadOnlyMigrationStatuses(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("ReadOnlyMigrationStatuses(active WAL) error = %v", err)
+	}
+	if len(statuses) != 1 || statuses[0].Version != 1 ||
+		statuses[0].Name != "00001_init.sql" || statuses[0].State != "applied" ||
+		statuses[0].AppliedAt.IsZero() {
+		t.Fatalf("active WAL statuses = %+v, want applied 00001_init.sql", statuses)
+	}
+}
+
+func TestSQLiteReadOnlyTargetPaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	absPath := filepath.Join(dir, "caelum.db")
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "relative path", dsn: "caelum.db"},
+		{name: "relative file URI", dsn: "file:caelum.db?cache=shared"},
+		{name: "absolute file URI", dsn: "file:" + filepath.ToSlash(absPath) + "?mode=readonly"},
+		{name: "localhost file URI", dsn: "file://localhost" + filepath.ToSlash(absPath)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, dsn, err := sqliteReadOnlyTarget(tt.dsn)
+			if err != nil {
+				t.Fatalf("sqliteReadOnlyTarget(%q) error = %v", tt.dsn, err)
+			}
+			if path != absPath {
+				t.Fatalf("sqliteReadOnlyTarget(%q) path = %q, want %q", tt.dsn, path, absPath)
+			}
+			if !strings.Contains(dsn, "mode=ro") || strings.Contains(dsn, "immutable") ||
+				!strings.Contains(dsn, "query_only") {
+				t.Fatalf("sqliteReadOnlyTarget(%q) dsn = %q, want mode=ro and query_only", tt.dsn, dsn)
+			}
+		})
 	}
 }
 

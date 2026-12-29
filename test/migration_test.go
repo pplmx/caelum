@@ -36,6 +36,18 @@ func TestPostgresMigrationStatus(t *testing.T) {
 		statuses[0].State != "applied" || statuses[0].AppliedAt.IsZero() {
 		t.Fatalf("migration = %+v, want version 1 00001_init.sql applied with timestamp", statuses[0])
 	}
+	readOnlyStatuses, err := data.ReadOnlyMigrationStatuses(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("ReadOnlyMigrationStatuses() error = %v", err)
+	}
+	if len(readOnlyStatuses) != 1 || readOnlyStatuses[0].Version != 1 ||
+		readOnlyStatuses[0].Name != "00001_init.sql" ||
+		readOnlyStatuses[0].State != "applied" || readOnlyStatuses[0].AppliedAt.IsZero() {
+		t.Fatalf(
+			"read-only migrations = %+v, want version 1 00001_init.sql applied with timestamp",
+			readOnlyStatuses,
+		)
+	}
 }
 
 func TestConcurrentPostgresMigrations(t *testing.T) {

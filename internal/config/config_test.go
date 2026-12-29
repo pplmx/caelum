@@ -370,7 +370,7 @@ func TestLoadPostgresFromEnvironment(t *testing.T) {
 func TestRepositoryConfigMatchesDefaults(t *testing.T) {
 	cfg, err := LoadWithViper(NewViper(), "../../configs/config.yaml")
 	if err != nil {
-		t.Fatalf("Load(configs/config.yaml) error = %v", err)
+		t.Fatalf("LoadWithViper(configs/config.yaml) error = %v", err)
 	}
 	if !reflect.DeepEqual(*cfg, Default()) {
 		t.Fatalf("configs/config.yaml = %+v, want Default() = %+v", *cfg, Default())

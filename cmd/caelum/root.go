@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/go-kratos/kratos/v3"
 	"github.com/pplmx/caelum/internal/app"
 	"github.com/pplmx/caelum/internal/config"
 	"github.com/pplmx/caelum/internal/logging"
@@ -27,6 +28,19 @@ var configFlagBindings = map[string]string{
 	"grpc.reflection": "grpc-reflection",
 	"metrics.enabled": "metrics-enabled",
 	"tracing.enabled": "tracing-enabled",
+}
+
+func runApplication(ctx context.Context, application *kratos.App) error {
+	runDone := make(chan struct{})
+	defer close(runDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = application.Stop()
+		case <-runDone:
+		}
+	}()
+	return application.Run()
 }
 
 func newRootCmd() *cobra.Command {
@@ -76,7 +90,7 @@ func newRootCmd() *cobra.Command {
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
-			return application.Run()
+			return runApplication(cmd.Context(), application)
 		},
 	}
 
