@@ -264,6 +264,21 @@ func TestSelectHTTPCodecQValues(t *testing.T) {
 			accept:          []string{"application/protojson;q=1.5"},
 			wantContentType: "application/json",
 		},
+		{
+			name:            "exact q zero excludes json despite wildcard",
+			accept:          []string{"application/json;q=0, application/*;q=1"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "exact lower q overrides wildcard for json",
+			accept:          []string{"application/json;q=0.2, application/*;q=1"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "exact q zero excludes json despite any wildcard",
+			accept:          []string{"application/json;q=0, */*;q=1"},
+			wantContentType: "application/protojson",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

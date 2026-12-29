@@ -59,13 +59,30 @@ func (protoJSONCodec) Unmarshal(data []byte, v any) error {
 // selectHTTPCodec restricts response media types to JSON and protojson. An
 // unsupported Accept header falls back to JSON instead of selecting Kratos's
 // XML/YAML codecs, which cannot encode protobuf messages or Kratos errors.
+type acceptCandidate struct {
+	codec       encoding.Codec
+	contentType string
+	matched     bool
+	quality     float64
+	specificity int
+	order       int
+}
+
 func selectHTTPCodec(values []string) (encoding.Codec, string) {
-	bestQ := -1.0
-	bestSpecificity := -1
-	var bestCodec encoding.Codec
-	var bestContentType string
+	candidates := []*acceptCandidate{
+		{
+			codec:       encoding.GetCodec("protojson"),
+			contentType: "application/protojson",
+		},
+		{
+			codec:       encoding.GetCodec("json"),
+			contentType: "application/json",
+		},
+	}
+	order := 0
 	for _, raw := range values {
 		for item := range strings.SplitSeq(raw, ",") {
+			order++
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(item))
 			if err != nil {
 				continue
@@ -74,41 +91,57 @@ func selectHTTPCodec(values []string) (encoding.Codec, string) {
 			if rawQ, ok := params["q"]; ok {
 				parsed, err := strconv.ParseFloat(strings.TrimSpace(rawQ), 64)
 				if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) ||
-					parsed <= 0 || parsed > 1 {
+					parsed < 0 || parsed > 1 {
 					continue
 				}
 				q = parsed
 			}
-			var (
-				codec       encoding.Codec
-				contentType string
-				specificity int
-			)
-			switch strings.ToLower(mediaType) {
-			case "application/protojson":
-				codec, contentType, specificity = encoding.GetCodec("protojson"), "application/protojson", 2
-			case "application/json":
-				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 2
-			case "application/*":
-				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 1
-			case "*/*":
-				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 0
-			default:
-				continue
+			mediaType = strings.ToLower(mediaType)
+			for _, candidate := range candidates {
+				specificity := acceptSpecificity(mediaType, candidate.contentType)
+				if specificity < 0 {
+					continue
+				}
+				if candidate.matched && specificity <= candidate.specificity {
+					continue
+				}
+				candidate.matched = true
+				candidate.quality = q
+				candidate.specificity = specificity
+				candidate.order = order
 			}
-			if codec == nil {
-				continue
-			}
-			if q < bestQ || (q == bestQ && specificity <= bestSpecificity) {
-				continue
-			}
-			bestQ, bestSpecificity, bestCodec, bestContentType = q, specificity, codec, contentType
 		}
 	}
-	if bestCodec != nil {
-		return bestCodec, bestContentType
+
+	var best *acceptCandidate
+	for _, candidate := range candidates {
+		if !candidate.matched || candidate.codec == nil || candidate.quality <= 0 {
+			continue
+		}
+		if best == nil || candidate.quality > best.quality ||
+			(candidate.quality == best.quality && candidate.specificity > best.specificity) ||
+			(candidate.quality == best.quality && candidate.specificity == best.specificity &&
+				candidate.order < best.order) {
+			best = candidate
+		}
+	}
+	if best != nil {
+		return best.codec, best.contentType
 	}
 	return encoding.GetCodec("json"), "application/json"
+}
+
+func acceptSpecificity(mediaType, candidate string) int {
+	switch mediaType {
+	case candidate:
+		return 2
+	case "application/*":
+		return 1
+	case "*/*":
+		return 0
+	default:
+		return -1
+	}
 }
 
 func responseEncoder(w http.ResponseWriter, r *http.Request, v any) error {
