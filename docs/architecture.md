@@ -29,24 +29,24 @@ flowchart TB
 ## Repository layout
 
 ```text
-api/caelum/v1/          Protobuf sources and generated Go HTTP/gRPC bindings
-cmd/caelum/          CLI commands, Cobra/Viper flags, logging/tracing setup, and composition root
-configs/              Default runtime configuration
-docs/                 Architecture and design documentation
-internal/app/         Kratos application lifecycle and version metadata
-internal/biz/         Domain entities, errors, validation, repository interfaces, use cases
-internal/config/      Typed configuration loading, validation, and defaults
-internal/data/        Database setup, versioned migrations, GORM repositories, query logging, readiness checker
+api/caelum/v1/             Protobuf sources and generated Go HTTP/gRPC bindings
+cmd/caelum/                CLI commands, Cobra/Viper flags, logging/tracing setup, and composition root
+configs/                   Default runtime configuration
+docs/                      Architecture and design documentation
+internal/app/              Kratos application lifecycle and version metadata
+internal/biz/              Domain entities, errors, validation, repository interfaces, use cases
+internal/config/           Typed configuration loading, validation, and defaults
+internal/data/             Database setup, versioned migrations, GORM repositories, query logging, readiness checker
 internal/data/migrations/  Embedded goose SQL migrations for SQLite and PostgreSQL
-internal/data/model/  GORM persistence models
-internal/health/      Readiness checker port shared by servers and adapters
-internal/logging/     slog handler configuration
-internal/metrics/     Prometheus registry, request middleware, and HTTP handler
-internal/reqctx/      Request-scoped request ID and trace log attributes
-internal/server/      HTTP/gRPC servers, middleware, filters, protobuf-aware codecs
-internal/service/     Handlers adapting use cases to the protobuf contract
-internal/tracing/     Optional OpenTelemetry OTLP tracer provider setup
-test/                 End-to-end HTTP/gRPC integration tests against SQLite/PostgreSQL
+internal/data/model/       GORM persistence models
+internal/health/           Readiness checker port shared by servers and adapters
+internal/logging/          slog handler configuration
+internal/metrics/          Prometheus registry, request middleware, and HTTP handler
+internal/reqctx/           Request-scoped request ID and trace log attributes
+internal/server/           HTTP/gRPC servers, middleware, filters, protobuf-aware codecs
+internal/service/          Handlers adapting use cases to the protobuf contract
+internal/tracing/          Optional OpenTelemetry OTLP tracer provider setup
+test/                      End-to-end HTTP/gRPC integration tests against SQLite/PostgreSQL
 ```
 
 Dependencies point inward: `service` depends on `biz` interfaces, `data`
@@ -56,8 +56,7 @@ domain entities in the data package. `biz` owns domain invariants and
 cross-aggregate rules; `data` stays focused on persistence. Dependency
 construction is explicit in `cmd/caelum/app.go`, which composes repositories,
 use cases, services, and servers and propagates database cleanup to the CLI
-entry point. The graph is small enough that direct Go code is easier to follow
-and avoids reliance on archived code-generation tooling.
+entry point. The graph is small enough that direct Go code is easier to follow.
 
 ## Request lifecycle
 
@@ -136,19 +135,16 @@ Request ID and metrics behavior:
   return a `CODEC` 400 error.
 - Server read/write/idle timeouts and the handler timeout are configurable.
   `http.read_timeout` bounds connection reads (including request uploads);
-  `http.timeout` bounds matched-route execution and is also used as the body
-  decode deadline. The gRPC handler timeout is configured separately.
+  `http.timeout` bounds matched-route execution. Request body decoding uses the
+  smaller of `http.timeout` and `http.read_timeout` as its deadline, and the
+  server read deadline is restored after decoding. The gRPC handler timeout is
+  configured separately.
 
 ## API contract and code generation
 
-The protobuf contract lives in `api/caelum/v1` and is generated in-place with Buf.
-Remote plugins are pinned in `buf.gen.yaml`; the local plugin version is pinned
-in the `Makefile`:
-
-- `buf.build/protocolbuffers/go` v1.36.12
-- `buf.build/grpc/go` v1.6.2
-- local `protoc-gen-go-http` v3 (installed by `make proto-tools` from
-  `PROTOC_GEN_GO_HTTP_VERSION` in the `Makefile`)
+The protobuf contract lives in `api/caelum/v1` and is generated in-place with
+Buf. Remote plugin versions are pinned in `buf.gen.yaml`; the local
+`protoc-gen-go-http` version and install target live in the `Makefile`.
 
 Typical workflow:
 
@@ -199,9 +195,11 @@ and never include internal error causes.
 
 `internal/config` exposes `NewViper`/`LoadWithViper` so Cobra commands can bind
 flags to Viper and retain its standard precedence: CLI flags > `CAELUM_*`
-environment variables > config file > defaults. It loads configuration from an
-explicit `--config` file or the default search paths `./configs`,
-`$HOME/.config/caelum`, and `.`. Common runtime flags (`--http-addr`,
+environment variables > config file > defaults. Environment variable names use
+the `CAELUM_` prefix with dots replaced by underscores (for example
+`CAELUM_DB_DSN`). It loads configuration from an explicit `--config` file or
+the default search paths `./configs`, `$HOME/.config/caelum`, and `.`. Common
+runtime flags (`--http-addr`,
 `--grpc-addr`, `--grpc-reflection`, `--log-level`, `--log-format`,
 `--log-add-source`, `--metrics-enabled`, `--tracing-enabled`) are available on
 the root command and on `config validate`; persistent logging and config flags
@@ -212,38 +210,10 @@ without printing credentials or opening a database connection. Runtime config
 hot-reload/watch is intentionally not enabled because changing listeners,
 pools, or exporters requires a restart.
 `config.Default()` returns the complete documented defaults; `WithDefaults()`
-fills unset unambiguous fields while preserving
-explicit boolean/ratio zero values. Defaults are documented in
-`configs/config.yaml`:
-
-| Setting | Default | Environment variable |
-| --- | --- | --- |
-| `db.driver` | `sqlite` | `CAELUM_DB_DRIVER` |
-| `db.dsn` | `caelum.db` (SQLite only) | `CAELUM_DB_DSN` |
-| `db.auto_migrate` | `true` | `CAELUM_DB_AUTO_MIGRATE` |
-| `db.max_open_conns` | `25` | `CAELUM_DB_MAX_OPEN_CONNS` |
-| `db.max_idle_conns` | `5` | `CAELUM_DB_MAX_IDLE_CONNS` |
-| `db.conn_max_lifetime` | `5m` | `CAELUM_DB_CONN_MAX_LIFETIME` |
-| `db.conn_max_idle_time` | `1m` | `CAELUM_DB_CONN_MAX_IDLE_TIME` |
-| `http.addr` | `:8080` | `CAELUM_HTTP_ADDR` |
-| `http.timeout` | `5s` | `CAELUM_HTTP_TIMEOUT` |
-| `http.read_header_timeout` | `5s` | `CAELUM_HTTP_READ_HEADER_TIMEOUT` |
-| `http.read_timeout` | `15s` | `CAELUM_HTTP_READ_TIMEOUT` |
-| `http.write_timeout` | `15s` | `CAELUM_HTTP_WRITE_TIMEOUT` |
-| `http.idle_timeout` | `60s` | `CAELUM_HTTP_IDLE_TIMEOUT` |
-| `http.max_body_bytes` | `1048576` | `CAELUM_HTTP_MAX_BODY_BYTES` |
-| `grpc.addr` | `:9000` | `CAELUM_GRPC_ADDR` |
-| `grpc.timeout` | `5s` | `CAELUM_GRPC_TIMEOUT` |
-| `grpc.reflection` | `false` | `CAELUM_GRPC_REFLECTION` |
-| `log.level` | `info` | `CAELUM_LOG_LEVEL` |
-| `log.format` | `text` | `CAELUM_LOG_FORMAT` |
-| `log.add_source` | `false` | `CAELUM_LOG_ADD_SOURCE` |
-| `metrics.enabled` | `true` | `CAELUM_METRICS_ENABLED` |
-| `tracing.enabled` | `false` | `CAELUM_TRACING_ENABLED` |
-| `tracing.service_name` | `caelum` | `CAELUM_TRACING_SERVICE_NAME` |
-| `tracing.endpoint` | `localhost:4317` | `CAELUM_TRACING_ENDPOINT` |
-| `tracing.insecure` | `true` | `CAELUM_TRACING_INSECURE` |
-| `tracing.sample_ratio` | `1.0` | `CAELUM_TRACING_SAMPLE_RATIO` |
+fills unset unambiguous fields while preserving explicit boolean/ratio zero
+values. Defaults live in `configs/config.yaml` and are covered against drift by
+the config tests. Run `caelum config validate --json` to inspect the effective
+values and environment variable names.
 
 Supported database drivers are `sqlite` and `postgres`. Logging levels are
 `debug`, `info`, `warn`, and `error`; formats are `text` and `json`. Durations
@@ -365,28 +335,13 @@ gRPC behavior.
 
 ## Testing
 
-- `internal/biz`, `internal/config`, `internal/data`, `internal/logging`,
-  `internal/reqctx`, `internal/server`, `internal/service`, and `internal/tracing`
-  contain focused unit tests: slug fuzz seeds, config defaults/validation,
-  Cobra/Viper flag precedence, duration parsing, SQL redaction, SQLite
-  pragma/migration tests, comment thread pagination/deep deletion, sanitized
-  logging/recovery/tracing, codec fallback, and error mapping.
-- `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,
-  covering success, validation, not-found, conflict, pagination, cascading
-  deletes, comment privacy/depth/thread pagination, tag limits, codec behavior,
-  request IDs on pre-middleware paths, security headers, body limits (declared
-  and chunked), routing errors, strict-slash behavior, health/readiness
-  (including gRPC health), Prometheus metrics (including bind/routing errors),
-  protojson, and gRPC conflict/admin-protection behavior. CLI tests cover
-  Cobra/Viper flag precedence, config validation including secret redaction,
-  migration status JSON/check modes, dry-run behavior, and context-aware
-  database startup cancellation. Setting
-  `CAELUM_TEST_POSTGRES_DSN` runs the same suite against PostgreSQL with an
-  isolated schema per test, including a concurrent migration test.
-- `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt,
-  `go mod tidy -diff`, `golangci-lint` v2, Markdown linting with rumdl,
-  PostgreSQL integration tests, Buf lint/format/breaking/generation drift
-  checks, `govulncheck`, and a container boot smoke test.
+Unit tests live beside each internal package, and CLI tests live in
+`cmd/caelum`. `test/` contains end-to-end HTTP and gRPC tests against SQLite by
+default; setting `CAELUM_TEST_POSTGRES_DSN` runs the same suite against
+PostgreSQL with an isolated schema per test, including concurrent migration
+coverage. `make test` runs with `-race -shuffle=on`. CI also runs `go vet`,
+gofmt, `go mod tidy -diff`, `golangci-lint`, `rumdl`, Buf lint/format/breaking
+and generation-drift checks, `govulncheck`, and a container boot smoke test.
 
 ## Operations and deployment
 
@@ -408,9 +363,9 @@ SQLite persistence (`CAELUM_DB_DSN=/data/caelum.db`), exposes ports 8080 and
 HTTP responses include `Cache-Control: no-store` in addition to security
 headers. HTTP request bodies are limited by `http.max_body_bytes` without
 duplicate buffering, and requests are bounded by configured read-header, read,
-write, idle, and handler timeouts. The process handles `SIGINT`, `SIGTERM`, and
-`SIGQUIT`, stops servers gracefully, then closes the database and flushes
-tracing in deferred cleanup.
+write, idle, and handler timeouts. The Kratos server handles `SIGINT`,
+`SIGTERM`, and `SIGQUIT` for graceful shutdown; deferred cleanup then closes
+the database and flushes tracing.
 
 A dedicated `caelum migrate` subcommand loads the same configuration, applies
 all pending versioned migrations, logs completion, and closes the database
@@ -418,7 +373,7 @@ connection. Use it as a pre-deploy job when `db.auto_migrate=false` is set on
 application pods. `caelum migrate status [--json] [--check]` reports applied and
 pending embedded migrations, with `--check` exiting non-zero when pending work
 exists; `caelum migrate --dry-run` previews pending migrations without applying
-them. CLI execution uses a signal-aware context (`SIGINT`/`SIGTERM`) so pings and
+them. CLI commands use a signal-aware context (`SIGINT`/`SIGTERM`) so pings and
 migration operations can be canceled cleanly. Protect `/metrics` at the ingress
 or service mesh if metrics should not be publicly reachable. The Kratos
 Channelz admin service is blocked with a gRPC middleware; reflection remains

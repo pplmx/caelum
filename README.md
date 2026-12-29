@@ -38,27 +38,16 @@ Technologies used:
 - [Buf](https://buf.build/) for protobuf linting and code generation
 
 See [docs/architecture.md](docs/architecture.md) for project layout, request
-lifecycle, configuration reference, codec choices, logging, persistence,
+lifecycle, configuration behavior, codec choices, logging, persistence,
 observability, and testing strategy.
 
 ## Configuration
 
 Defaults live in `configs/config.yaml` and can be overridden with a `--config`
-file, `CAELUM_*` environment variables (`.` becomes `_`, for example
-`CAELUM_DB_DSN` or `CAELUM_HTTP_ADDR`), or common CLI flags bound through Viper
-(`--http-addr`, `--grpc-addr`, `--log-level`, `--log-format`,
-`--log-add-source`, `--grpc-reflection`, `--metrics-enabled`,
-`--tracing-enabled`). Precedence is CLI flags > environment > config file >
-defaults. The full reference is in
-[docs/architecture.md](docs/architecture.md#configuration).
-
-Supported database drivers are `sqlite` and `postgres`. Logging levels are
-`debug`, `info`, `warn`, and `error`; formats are `text` and `json`. Prometheus
-metrics are enabled by default at `GET /metrics` and can be disabled with
-`metrics.enabled=false` or `CAELUM_METRICS_ENABLED=false`. Unknown configuration
-keys fail startup instead of being ignored. Durations must include a unit
-(`5s`, `2m`); bare numbers are rejected. PostgreSQL requires an explicit DSN,
-and `max_idle_conns` is clamped to `max_open_conns`.
+file, `CAELUM_*` environment variables, or bound CLI flags. Precedence is CLI
+flags > environment > config file > defaults. See
+[docs/architecture.md](docs/architecture.md#configuration) for validation rules
+and setting behavior.
 
 ## API
 
@@ -75,38 +64,10 @@ over gRPC on port `9000`:
   the gRPC health service
 - Metrics: `GET /metrics` (Prometheus text format, when `metrics.enabled` is true)
 
-List endpoints, including comment threads, accept optional 1-based `page` and
-`page_size` parameters (defaults: page 1, page size 10; maximum page size 100)
-and return `totalCount` in JSON (`total_count` in protobuf). JSON responses use
-protobuf lowerCamelCase names; protobuf JSON input accepts both lowerCamelCase
-and snake_case field names. Posts carry a nested `category` and a `tags` list;
-create and update requests reference them with `category_id` and `tag_ids`, and
-a post may reference at most 100 tags. `PUT /api/v1/posts/{id}` replaces all
-mutable post fields (title, content, author, status, category, and tags), while
-the post slug stays stable. Post lists can filter by `author`, `category_id`,
-`tag_id`, and `status`. Post statuses are `POST_STATUS_DRAFT`,
-`POST_STATUS_PUBLISHED`, and `POST_STATUS_ARCHIVED`; posts default to draft on
-create. `application/json` uses protobuf JSON mapping; `application/protojson`
-is also supported. Unsupported `Accept` media types fall back to JSON.
-Trailing-slash mutations such as `POST /api/v1/posts/` return 404 instead of a
-redirect.
-
-Comments support at most 32 nesting levels including the root. The `email`
-field is accepted on create and stored for moderation but is never returned in
-comment responses; emails must be valid addresses and websites must be absolute
-HTTP(S) URLs. Text fields reject invalid UTF-8 and NUL bytes.
-
-Every response, including bind errors, routing errors, body-limit failures,
-and health/metrics probes, receives an `X-Request-ID` header. Responses include
-security headers, `Cache-Control: no-store`, and JSON error bodies. Request
-bodies, including chunked bodies, are limited by `http.max_body_bytes` using a
-single streaming read, and server read/write/idle timeouts are configurable.
-Prometheus metrics cover all HTTP requests and all gRPC unary handlers,
-including bind and routing failures; they expose request counts, latency
-histograms, in-flight requests, and Go runtime/process metrics. Streaming gRPC
-handlers such as `Health.Watch` bypass the unary middleware chain. The gRPC
-health service reflects database readiness and the gRPC Channelz admin service
-is disabled.
+See
+[docs/architecture.md](docs/architecture.md#api-contract-and-code-generation)
+for pagination, validation, JSON codecs, comment privacy, request limits,
+security headers, metrics, and gRPC health behavior.
 
 ## Usage
 
