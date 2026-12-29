@@ -63,8 +63,8 @@ and `max_idle_conns` is clamped to `max_open_conns`.
 ## API
 
 The protobuf contract and generated Go code live together in `api/caelum/v1`.
-All HTTP routes use the `/api/v1` prefix and the same services are served over
-gRPC on port `9000`:
+All API HTTP routes use the `/api/v1` prefix and the same services are served
+over gRPC on port `9000`:
 
 - Posts: `/api/v1/posts`, `/api/v1/posts/{id}`, `/api/v1/posts/slug/{slug}`
 - Categories: `/api/v1/categories`, `/api/v1/categories/{id}`
@@ -101,10 +101,12 @@ and health/metrics probes, receives an `X-Request-ID` header. Responses include
 security headers, `Cache-Control: no-store`, and JSON error bodies. Request
 bodies, including chunked bodies, are limited by `http.max_body_bytes` using a
 single streaming read, and server read/write/idle timeouts are configurable.
-Prometheus metrics cover all HTTP requests and gRPC handlers, including bind
-and routing failures; they expose request counts, latency histograms, in-flight
-requests, and Go runtime/process metrics. The gRPC health service reflects
-database readiness and the gRPC Channelz admin service is disabled.
+Prometheus metrics cover all HTTP requests and all gRPC unary handlers,
+including bind and routing failures; they expose request counts, latency
+histograms, in-flight requests, and Go runtime/process metrics. Streaming gRPC
+handlers such as `Health.Watch` bypass the unary middleware chain. The gRPC
+health service reflects database readiness and the gRPC Channelz admin service
+is disabled.
 
 ## Usage
 

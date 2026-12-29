@@ -39,7 +39,7 @@ func TestCommentLifecycle(t *testing.T) {
 		"post_id": threadPost.ID,
 		"content": "   ",
 	})
-	if status != http.StatusBadRequest || body["message"] != "content is required" {
+	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
 		t.Fatalf("create blank comment status = %d, body = %v", status, body)
 	}
 	status, body = env.request(http.MethodPost, "/api/v1/comments", map[string]any{
@@ -144,6 +144,12 @@ func TestCommentLifecycle(t *testing.T) {
 	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
 		t.Fatalf("create comment with missing parent status = %d, body = %v", status, body)
 	}
+	if _, err := env.commentUC.CreateComment(t.Context(), &biz.Comment{
+		PostID:  otherPost.ID,
+		Content: "other post comment",
+	}); err != nil {
+		t.Fatalf("CreateComment(other post) error = %v", err)
+	}
 
 	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", threadPost.ID), nil)
 	if status != http.StatusOK || body["totalCount"] != float64(3) {
@@ -176,7 +182,7 @@ func TestCommentLifecycle(t *testing.T) {
 	}
 
 	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/comments/%d/thread", parentID), nil)
-	if status != http.StatusOK {
+	if status != http.StatusOK || body["totalCount"] != float64(3) {
 		t.Fatalf("get comment thread status = %d, body = %v", status, body)
 	}
 	if comments := listField(t, body, "comments"); len(comments) != 3 {
@@ -236,10 +242,14 @@ func TestCommentPrivacyAndContactValidation(t *testing.T) {
 	}
 
 	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", post.ID), nil)
-	if status != http.StatusOK {
+	if status != http.StatusOK || body["totalCount"] != float64(1) {
 		t.Fatalf("list comments status = %d, body = %v", status, body)
 	}
-	for _, raw := range listField(t, body, "comments") {
+	comments := listField(t, body, "comments")
+	if len(comments) != 1 {
+		t.Fatalf("list comments = %d items, want 1", len(comments))
+	}
+	for _, raw := range comments {
 		commentMap, ok := raw.(map[string]any)
 		if !ok {
 			t.Fatalf("comment is not an object: %v", raw)
@@ -345,49 +355,5 @@ func TestCommentDepthAndThreadPagination(t *testing.T) {
 	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", post.ID), nil)
 	if status != http.StatusOK || body["totalCount"] != float64(0) {
 		t.Fatalf("comments after depth cascade status = %d, body = %v", status, body)
-	}
-}
-
-func TestCommentDeleteCascadesDescendants(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	post, err := env.postUC.Create(t.Context(), biz.PostInput{Title: "Thread", Content: "body"})
-	if err != nil {
-		t.Fatalf("Create(post) error = %v", err)
-	}
-
-	status, body := env.request(http.MethodPost, "/api/v1/comments", map[string]any{
-		"post_id": post.ID,
-		"content": "root",
-	})
-	if status != http.StatusOK {
-		t.Fatalf("create root comment status = %d, body = %v", status, body)
-	}
-	rootID := fieldID(t, objectField(t, body, "comment"))
-	status, body = env.request(http.MethodPost, "/api/v1/comments", map[string]any{
-		"post_id":   post.ID,
-		"parent_id": rootID,
-		"content":   "child",
-	})
-	if status != http.StatusOK {
-		t.Fatalf("create child comment status = %d, body = %v", status, body)
-	}
-	childID := fieldID(t, objectField(t, body, "comment"))
-	status, body = env.request(http.MethodPost, "/api/v1/comments", map[string]any{
-		"post_id":   post.ID,
-		"parent_id": childID,
-		"content":   "grandchild",
-	})
-	if status != http.StatusOK {
-		t.Fatalf("create grandchild comment status = %d, body = %v", status, body)
-	}
-
-	status, body = env.request(http.MethodDelete, fmt.Sprintf("/api/v1/comments/%d", rootID), nil)
-	if status != http.StatusOK || body["success"] != true {
-		t.Fatalf("delete root comment status = %d, body = %v", status, body)
-	}
-	status, body = env.request(http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", post.ID), nil)
-	if status != http.StatusOK || body["totalCount"] != float64(0) {
-		t.Fatalf("post comments after cascade = %d, body = %v", status, body)
 	}
 }

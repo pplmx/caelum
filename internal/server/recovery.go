@@ -59,7 +59,7 @@ func logPanic(ctx context.Context, logger *slog.Logger, recovered any) {
 	var kind, operation string
 	if tr, ok := transport.FromServerContext(ctx); ok {
 		kind = tr.Kind().String()
-		operation = tr.Operation()
+		operation = transportOperation(tr)
 	}
 	if state := requestStateFromContext(ctx); state != nil && state.operation != "" {
 		kind = "http"

@@ -31,11 +31,9 @@ func TestSlugify(t *testing.T) {
 
 func TestSlugifyTruncates(t *testing.T) {
 	got := Slugify(strings.Repeat("a-", 150))
-	if utf8.RuneCountInString(got) > maxSlugRunes {
-		t.Fatalf("slug length = %d, want <= %d", utf8.RuneCountInString(got), maxSlugRunes)
-	}
-	if strings.HasSuffix(got, "-") {
-		t.Fatalf("slug %q must not end with a hyphen", got)
+	want := strings.Repeat("a-", 49) + "a"
+	if got != want {
+		t.Fatalf("Slugify(long) = %q, want %q", got, want)
 	}
 }
 

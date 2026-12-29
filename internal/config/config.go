@@ -179,15 +179,15 @@ func (c Config) WithDefaults() Config {
 }
 
 // Validate normalizes a copy of the configuration and runs the same validation
-// used by Load.
+// used by LoadWithViper.
 func (c Config) Validate() error {
-	c.DB.Driver = strings.ToLower(strings.TrimSpace(c.DB.Driver))
 	normalize(&c)
 	return validate(&c)
 }
 
 // Default returns the complete documented default configuration. It is used by
-// Load and can seed programmatic configurations without bypassing defaults.
+// the CLI and tests and can seed programmatic configurations without bypassing
+// defaults.
 func Default() Config {
 	cfg := Config{}.WithDefaults()
 	cfg.DB.AutoMigrate = true
@@ -210,12 +210,6 @@ func NewViper() *viper.Viper {
 	v.AutomaticEnv()
 	v.MustBindEnv("db.dsn")
 	return v
-}
-
-// Load reads configuration from an explicit file, the default search paths,
-// and CAELUM_* environment variables. Missing default files are ignored.
-func Load(path string) (*Config, error) {
-	return LoadWithViper(NewViper(), path)
 }
 
 // LoadWithViper reads configuration using a caller-prepared Viper instance.
@@ -268,8 +262,9 @@ func durationDecodeHook(_ reflect.Type, to reflect.Type, data any) (any, error) 
 			data,
 		)
 	}
-	duration, err := time.ParseDuration(strings.TrimSpace(raw))
-	if err != nil {
+	trimmed := strings.TrimSpace(raw)
+	duration, err := time.ParseDuration(trimmed)
+	if err != nil || (duration == 0 && !strings.ContainsAny(trimmed, "nsuµmhμ")) {
 		return nil, fmt.Errorf("invalid duration %q: must include a unit such as 5s", raw)
 	}
 	return duration, nil
@@ -310,7 +305,6 @@ func setDefaults(v *viper.Viper) {
 }
 
 func normalize(cfg *Config) {
-	cfg.DB.Driver = strings.ToLower(strings.TrimSpace(cfg.DB.Driver))
 	*cfg = cfg.WithDefaults()
 }
 
@@ -328,13 +322,6 @@ func validate(cfg *Config) error {
 	}
 	if cfg.DB.MaxIdleConns < 0 {
 		return fmt.Errorf("db.max_idle_conns must not be negative, got %d", cfg.DB.MaxIdleConns)
-	}
-	if cfg.DB.MaxIdleConns > cfg.DB.MaxOpenConns {
-		return fmt.Errorf(
-			"db.max_idle_conns (%d) must not exceed db.max_open_conns (%d)",
-			cfg.DB.MaxIdleConns,
-			cfg.DB.MaxOpenConns,
-		)
 	}
 	if cfg.DB.ConnMaxLifetime <= 0 {
 		return fmt.Errorf("db.conn_max_lifetime must be positive, got %s", cfg.DB.ConnMaxLifetime)
@@ -389,18 +376,12 @@ func validateHTTPServerConfig(cfg HTTPConfig) error {
 	if cfg.MaxBodyBytes <= 0 {
 		return fmt.Errorf("http.max_body_bytes must be positive, got %d", cfg.MaxBodyBytes)
 	}
-	if cfg.Addr == "" {
-		return errors.New("http.addr is required")
-	}
 	return nil
 }
 
 func validateGRPCServerConfig(cfg GRPCConfig) error {
 	if cfg.Timeout <= 0 {
 		return fmt.Errorf("grpc.timeout must be positive, got %s", cfg.Timeout)
-	}
-	if cfg.Addr == "" {
-		return errors.New("grpc.addr is required")
 	}
 	return nil
 }

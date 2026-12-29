@@ -28,15 +28,26 @@ func checkMaxRunes(field, value string, maxRunes int) error {
 	return nil
 }
 
+func normalizeNameSlug(name, slug *string) error {
+	trimmed := strings.TrimSpace(*name)
+	if err := requireText("name", trimmed, 255); err != nil {
+		return err
+	}
+	*name = trimmed
+	if *slug == "" {
+		*slug = Slugify(trimmed)
+	} else {
+		*slug = strings.TrimSpace(*slug)
+	}
+	return validateSlug(*slug)
+}
+
 func validateSlug(slug string) error {
 	if slug == "" {
 		return invalidf("slug is required")
 	}
 	if err := checkMaxRunes("slug", slug, maxSlugRunes); err != nil {
 		return err
-	}
-	if strings.TrimSpace(slug) != slug {
-		return invalidf("slug must not have surrounding whitespace")
 	}
 	for _, r := range slug {
 		if unicode.IsUpper(r) {

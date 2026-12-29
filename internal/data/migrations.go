@@ -90,7 +90,7 @@ func migrate(ctx context.Context, db *gorm.DB, driver string) (int, error) {
 
 // MigrationStatuses returns the state of every embedded migration for driver.
 // It uses a provider without a session locker so status checks never block on
-// an in-progress migration.
+// an in-progress migration and never create a version table.
 func MigrationStatuses(
 	ctx context.Context,
 	db *gorm.DB,
@@ -100,9 +100,26 @@ func MigrationStatuses(
 	if err != nil {
 		return nil, fmt.Errorf("get sql database: %w", err)
 	}
-	provider, err := migrationProvider(normalizeDriver(driver), sqlDB, false)
+	normalizedDriver := normalizeDriver(driver)
+	provider, err := migrationProvider(normalizedDriver, sqlDB, false)
 	if err != nil {
 		return nil, err
+	}
+	exists, err := versionTableExists(ctx, sqlDB, normalizedDriver)
+	if err != nil {
+		return nil, fmt.Errorf("check migration version table: %w", err)
+	}
+	if !exists {
+		sources := provider.ListSources()
+		result := make([]MigrationStatus, 0, len(sources))
+		for _, source := range sources {
+			result = append(result, MigrationStatus{
+				Version: source.Version,
+				Name:    filepath.Base(source.Path),
+				State:   string(goose.StatePending),
+			})
+		}
+		return result, nil
 	}
 	statuses, err := provider.Status(ctx)
 	if err != nil {
@@ -110,9 +127,6 @@ func MigrationStatuses(
 	}
 	result := make([]MigrationStatus, 0, len(statuses))
 	for _, status := range statuses {
-		if status == nil || status.Source == nil {
-			continue
-		}
 		result = append(result, MigrationStatus{
 			Version:   status.Source.Version,
 			Name:      filepath.Base(status.Source.Path),
@@ -121,4 +135,29 @@ func MigrationStatuses(
 		})
 	}
 	return result, nil
+}
+
+func versionTableExists(ctx context.Context, sqlDB *sql.DB, driver string) (bool, error) {
+	switch driver {
+	case "sqlite":
+		var count int64
+		if err := sqlDB.QueryRowContext(
+			ctx,
+			"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'",
+		).Scan(&count); err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	case "postgres":
+		var exists bool
+		if err := sqlDB.QueryRowContext(
+			ctx,
+			"SELECT to_regclass('goose_db_version') IS NOT NULL",
+		).Scan(&exists); err != nil {
+			return false, err
+		}
+		return exists, nil
+	default:
+		return false, fmt.Errorf("unsupported database driver %q", driver)
+	}
 }

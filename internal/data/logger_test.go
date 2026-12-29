@@ -49,9 +49,9 @@ func TestGormLoggerKeepsParametersOutOfSQL(t *testing.T) {
 	cfg.DB.Driver = "sqlite"
 	cfg.DB.DSN = filepath.Join(t.TempDir(), "logger.db")
 	cfg.DB.AutoMigrate = true
-	db, cleanup, err := NewDBConn(&cfg, logger)
+	db, cleanup, err := NewDBConnContext(t.Context(), &cfg, logger)
 	if err != nil {
-		t.Fatalf("NewDBConn() error = %v", err)
+		t.Fatalf("NewDBConnContext() error = %v", err)
 	}
 	t.Cleanup(cleanup)
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,8 +14,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/channelz/grpc_channelz_v1"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestGRPCCreatePostValidation(t *testing.T) {
@@ -24,32 +25,14 @@ func TestGRPCCreatePostValidation(t *testing.T) {
 	tag := env.createTag("Proto")
 
 	ctx := t.Context()
-
-	endpoint, err := env.grpcServer.Endpoint()
-	if err != nil {
-		t.Fatalf("gRPC Endpoint() error = %v", err)
-	}
-	go func() {
-		_ = env.grpcServer.Start(ctx)
-	}()
-	t.Cleanup(func() {
-		_ = env.grpcServer.Stop(context.Background())
-	})
-
-	conn, err := grpc.NewClient(endpoint.Host, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("grpc.NewClient() error = %v", err)
-	}
-	t.Cleanup(func() {
-		_ = conn.Close()
-	})
+	conn := env.startGRPC()
 
 	client := caelumv1.NewPostServiceClient(conn)
 	rpcCtx, rpcCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer rpcCancel()
 
 	invalidStatus := caelumv1.PostStatus_POST_STATUS_UNSPECIFIED
-	_, err = client.CreatePost(rpcCtx, &caelumv1.CreatePostRequest{
+	_, err := client.CreatePost(rpcCtx, &caelumv1.CreatePostRequest{
 		Title:   "Invalid",
 		Content: "body",
 		Status:  &invalidStatus,
@@ -144,5 +127,18 @@ func TestProtoJSONCodec(t *testing.T) {
 	}
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/protojson") {
 		t.Fatalf("Content-Type = %q, want application/protojson", resp.Header.Get("Content-Type"))
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read protojson response: %v", err)
+	}
+	var reply caelumv1.CreatePostResponse
+	if err := protojson.Unmarshal(body, &reply); err != nil {
+		t.Fatalf("decode protojson response %q: %v", body, err)
+	}
+	post := reply.GetPost()
+	if post.GetTitle() != "Proto JSON" || post.GetSlug() != "proto-json" ||
+		post.GetStatus() != caelumv1.PostStatus_POST_STATUS_DRAFT {
+		t.Fatalf("unexpected protojson post: %v", post)
 	}
 }

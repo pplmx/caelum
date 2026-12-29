@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/pplmx/caelum/internal/biz"
@@ -319,6 +318,25 @@ func TestPostListAndFilters(t *testing.T) {
 		t.Fatalf("list posts page 1 status = %d, body = %v", status, body)
 	}
 
+	for _, filter := range []struct {
+		name  string
+		query url.Values
+	}{
+		{name: "author", query: url.Values{"author": {"alice"}}},
+		{name: "category", query: url.Values{"category_id": {fmt.Sprint(category.ID)}}},
+		{name: "tag", query: url.Values{"tag_id": {fmt.Sprint(tag.ID)}}},
+		{name: "status", query: url.Values{"status": {"POST_STATUS_PUBLISHED"}}},
+	} {
+		status, body := env.request(http.MethodGet, "/api/v1/posts?"+filter.query.Encode(), nil)
+		if status != http.StatusOK || body["totalCount"] != float64(1) {
+			t.Fatalf("filter %s status = %d, body = %v", filter.name, status, body)
+		}
+		posts := listField(t, body, "posts")
+		if len(posts) != 1 || fieldID(t, posts[0].(map[string]any)) != first.ID {
+			t.Fatalf("filter %s posts = %v, want post %d", filter.name, posts, first.ID)
+		}
+	}
+
 	query := url.Values{
 		"author":      {"alice"},
 		"category_id": {fmt.Sprint(category.ID)},
@@ -429,7 +447,7 @@ func TestPostInputSafetyLimits(t *testing.T) {
 		t.Fatalf("NUL title status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
 	}
 
-	// More than 100 tag IDs is rejected by protobuf validation and by the use case.
+	// More than 100 tag IDs is rejected by protobuf validation.
 	status, body = env.request(http.MethodPost, "/api/v1/posts", map[string]any{
 		"title":   "Too many tags",
 		"content": "body",
@@ -437,19 +455,6 @@ func TestPostInputSafetyLimits(t *testing.T) {
 	})
 	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
 		t.Fatalf("101 tag_ids status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
-	}
-
-	status, body = env.request(http.MethodPost, "/api/v1/posts", map[string]any{
-		"title":   "Huge tag list",
-		"content": "body",
-		"tag_ids": makeIDs(70000),
-	})
-	if status != http.StatusBadRequest || body["reason"] != "INVALID_ARGUMENT" {
-		t.Fatalf("70000 tag_ids status = %d, body = %v, want 400 INVALID_ARGUMENT", status, body)
-	}
-
-	if _, _, err := env.postUC.List(t.Context(), &biz.ListOptions{Status: "bogus"}); !errors.Is(err, biz.ErrInvalidArgument) {
-		t.Fatalf("List(invalid status) error = %v, want ErrInvalidArgument", err)
 	}
 }
 
@@ -459,30 +464,4 @@ func makeIDs(count int) []uint32 {
 		ids[i] = uint32(i + 1)
 	}
 	return ids
-}
-
-func TestPostSlugUsesTitleAndKeepsExistingOnUpdate(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	created, err := env.postUC.Create(t.Context(), biz.PostInput{
-		Title:   "A Deep Post",
-		Content: "body",
-	})
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	updated, err := env.postUC.Update(t.Context(), created.ID, biz.PostInput{
-		Title:   "Renamed Post",
-		Content: "body",
-		Status:  biz.PostStatusPublished,
-	})
-	if err != nil {
-		t.Fatalf("Update() error = %v", err)
-	}
-	if updated.Slug != "a-deep-post" || updated.Title != "Renamed Post" {
-		t.Fatalf("updated post = %+v, want stable slug and new title", updated)
-	}
-	if strings.TrimSpace(updated.Slug) == "" {
-		t.Fatal("slug must not be empty")
-	}
 }

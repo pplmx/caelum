@@ -41,7 +41,7 @@ func requestLogging(logger *slog.Logger) middleware.Middleware {
 			var kind, operation string
 			if tr, ok := transport.FromServerContext(ctx); ok {
 				kind = tr.Kind().String()
-				operation = tr.Operation()
+				operation = transportOperation(tr)
 			}
 
 			reply, err = handler(ctx, req)
@@ -69,6 +69,15 @@ func requestLogging(logger *slog.Logger) middleware.Middleware {
 	}
 }
 
+func transportOperation(tr transport.Transporter) string {
+	if httpTr, ok := tr.(interface{ PathTemplate() string }); ok {
+		if template := httpTr.PathTemplate(); template != "" {
+			return template
+		}
+	}
+	return tr.Operation()
+}
+
 func logServerRequest(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -77,9 +86,6 @@ func logServerRequest(
 	reason, errorMessage string,
 	latency time.Duration,
 ) {
-	if logger == nil {
-		logger = slog.Default()
-	}
 	attrs := []slog.Attr{
 		slog.String("kind", "server"),
 		slog.String("component", component),

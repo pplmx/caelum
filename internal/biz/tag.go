@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -42,17 +41,7 @@ func (uc *TagUseCase) CreateTag(ctx context.Context, t *Tag) (*Tag, error) {
 	if t == nil {
 		return nil, invalidf("tag is required")
 	}
-	name := strings.TrimSpace(t.Name)
-	if err := requireText("name", name, 255); err != nil {
-		return nil, err
-	}
-	t.Name = name
-	if t.Slug == "" {
-		t.Slug = Slugify(name)
-	} else {
-		t.Slug = strings.TrimSpace(t.Slug)
-	}
-	if err := validateSlug(t.Slug); err != nil {
+	if err := normalizeNameSlug(&t.Name, &t.Slug); err != nil {
 		return nil, err
 	}
 
@@ -61,7 +50,7 @@ func (uc *TagUseCase) CreateTag(ctx context.Context, t *Tag) (*Tag, error) {
 		t.Slug = slug
 		return uc.repo.CreateTag(ctx, t)
 	}, func() (bool, error) {
-		return uc.nameTaken(ctx, name, 0)
+		return uc.nameTaken(ctx, t.Name, 0)
 	})
 }
 
@@ -73,17 +62,7 @@ func (uc *TagUseCase) UpdateTag(ctx context.Context, t *Tag) (*Tag, error) {
 	if t.ID == 0 {
 		return nil, invalidf("tag id is required")
 	}
-	name := strings.TrimSpace(t.Name)
-	if err := requireText("name", name, 255); err != nil {
-		return nil, err
-	}
-	t.Name = name
-	if t.Slug == "" {
-		t.Slug = Slugify(name)
-	} else {
-		t.Slug = strings.TrimSpace(t.Slug)
-	}
-	if err := validateSlug(t.Slug); err != nil {
+	if err := normalizeNameSlug(&t.Name, &t.Slug); err != nil {
 		return nil, err
 	}
 
@@ -92,7 +71,7 @@ func (uc *TagUseCase) UpdateTag(ctx context.Context, t *Tag) (*Tag, error) {
 		t.Slug = slug
 		return uc.repo.UpdateTag(ctx, t)
 	}, func() (bool, error) {
-		return uc.nameTaken(ctx, name, t.ID)
+		return uc.nameTaken(ctx, t.Name, t.ID)
 	})
 }
 

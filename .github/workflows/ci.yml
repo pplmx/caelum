@@ -55,7 +55,7 @@ jobs:
             -   name: Check protobuf breaking changes
                 if: github.event_name == 'pull_request'
                 run: |
-                    git fetch --no-tags origin +main:refs/heads/main || true
+                    git fetch --no-tags origin +main:refs/heads/main
                     make proto-breaking
 
             -   name: Verify generated protobuf code

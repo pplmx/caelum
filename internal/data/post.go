@@ -84,10 +84,6 @@ func (r *postRepository) GetPostBySlug(ctx context.Context, slug string) (*biz.P
 }
 
 func (r *postRepository) ListPosts(ctx context.Context, opts *biz.ListOptions) ([]*biz.Post, uint32, error) {
-	if opts == nil {
-		opts = &biz.ListOptions{}
-	}
-
 	query := r.db.WithContext(ctx).Model(&model.Post{})
 	if opts.Author != "" {
 		query = query.Where("author = ?", opts.Author)
@@ -133,17 +129,7 @@ func (r *postRepository) ListPosts(ctx context.Context, opts *biz.ListOptions) (
 
 func (r *postRepository) DeletePost(ctx context.Context, id uint32) error {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := deleteCommentsForPost(tx, id); err != nil {
-			return err
-		}
-		result := tx.Delete(&model.Post{}, id)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
+		return deletePostTx(tx, id)
 	})
 	return translateError(err)
 }
@@ -154,19 +140,23 @@ func (r *postRepository) DeletePostBySlug(ctx context.Context, slug string) erro
 		if err := tx.Select("id").Where("slug = ?", slug).First(&m).Error; err != nil {
 			return err
 		}
-		if err := deleteCommentsForPost(tx, m.ID); err != nil {
-			return err
-		}
-		result := tx.Delete(&model.Post{}, m.ID)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
+		return deletePostTx(tx, m.ID)
 	})
 	return translateError(err)
+}
+
+func deletePostTx(tx *gorm.DB, id uint32) error {
+	if err := deleteCommentsForPost(tx, id); err != nil {
+		return err
+	}
+	result := tx.Delete(&model.Post{}, id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *postRepository) getPost(ctx context.Context, db *gorm.DB, id uint32) (*biz.Post, error) {

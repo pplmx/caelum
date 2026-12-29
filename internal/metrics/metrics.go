@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
@@ -107,12 +108,24 @@ func (r *Registry) Middleware() middleware.Middleware {
 			reply, err = handler(ctx, req)
 
 			code := kerrors.Code(err)
-			reason := "OK"
-			if err != nil {
-				reason = kerrors.Reason(err)
-			}
+			reason := errorReason(err)
 			r.Observe(kind, operation, code, reason, time.Since(start))
 			return reply, err
 		}
 	}
+}
+
+func errorReason(err error) string {
+	if err == nil {
+		return "OK"
+	}
+	if reason := kerrors.Reason(err); reason != "" {
+		return reason
+	}
+	if code := kerrors.Code(err); code > 0 {
+		if text := http.StatusText(code); text != "" {
+			return strings.ToUpper(strings.ReplaceAll(text, " ", "_"))
+		}
+	}
+	return "UNKNOWN"
 }

@@ -98,9 +98,6 @@ func (r *commentRepository) GetCommentsByID(
 	ctx context.Context,
 	id, page, pageSize uint32,
 ) ([]*biz.Comment, uint32, error) {
-	page = biz.NormalizePage(page)
-	pageSize = biz.NormalizePageSize(pageSize)
-
 	var total int64
 	if err := r.db.WithContext(ctx).
 		Raw(commentSubtreeCTE+" SELECT COUNT(*) FROM comments c JOIN subtree s ON c.id = s.id", id).
@@ -172,7 +169,14 @@ func (r *commentRepository) DeleteComment(ctx context.Context, id uint32) error 
 		if len(ids) == 0 {
 			return biz.ErrNotFound
 		}
-		return deleteCommentIDs(tx, ids)
+		affected, err := deleteCommentIDs(tx, ids)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return biz.ErrNotFound
+		}
+		return nil
 	})
 	return translateError(err)
 }
@@ -186,17 +190,21 @@ func deleteCommentsForPost(tx *gorm.DB, postID uint32) error {
 	).Scan(&ids).Error; err != nil {
 		return err
 	}
-	return deleteCommentIDs(tx, ids)
+	_, err := deleteCommentIDs(tx, ids)
+	return err
 }
 
-func deleteCommentIDs(tx *gorm.DB, ids []uint32) error {
+func deleteCommentIDs(tx *gorm.DB, ids []uint32) (int64, error) {
+	var affected int64
 	for start := 0; start < len(ids); start += commentDeleteChunkSize {
 		end := min(start+commentDeleteChunkSize, len(ids))
-		if err := tx.Where("id IN ?", ids[start:end]).Delete(&model.Comment{}).Error; err != nil {
-			return err
+		result := tx.Where("id IN ?", ids[start:end]).Delete(&model.Comment{})
+		if result.Error != nil {
+			return 0, result.Error
 		}
+		affected += result.RowsAffected
 	}
-	return nil
+	return affected, nil
 }
 
 func commentFromModel(m *model.Comment) *biz.Comment {

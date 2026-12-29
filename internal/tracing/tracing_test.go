@@ -1,7 +1,6 @@
 package tracing
 
 import (
-	"context"
 	"testing"
 
 	"github.com/pplmx/caelum/internal/config"
@@ -39,7 +38,10 @@ func TestNewEnabled(t *testing.T) {
 	if provider == nil || shutdown == nil {
 		t.Fatal("New() enabled returned nil provider or shutdown")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_ = shutdown(ctx)
+	if got := otel.GetTracerProvider(); got != provider {
+		t.Fatalf("global tracer provider = %v, want %v", got, provider)
+	}
+	if err := shutdown(t.Context()); err != nil {
+		t.Fatalf("shutdown() error = %v", err)
+	}
 }

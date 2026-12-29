@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"mime"
 	"net/http"
-	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/go-kratos/kratos/v3/encoding"
@@ -14,8 +14,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
-
-var protoMessageType = reflect.TypeFor[proto.Message]()
 
 var (
 	protoJSONMarshaler   = protojson.MarshalOptions{EmitUnpopulated: true}
@@ -54,18 +52,6 @@ func (protoJSONCodec) Unmarshal(data []byte, v any) error {
 	if unmarshaler, ok := v.(json.Unmarshaler); ok {
 		return unmarshaler.UnmarshalJSON(data)
 	}
-	rv := reflect.ValueOf(v)
-	if rv.IsValid() && rv.Kind() == reflect.Pointer {
-		elem := rv.Elem()
-		if elem.Kind() == reflect.Pointer && elem.Type().Implements(protoMessageType) {
-			if elem.IsNil() {
-				elem.Set(reflect.New(elem.Type().Elem()))
-			}
-			if msg, ok := reflect.TypeAssert[proto.Message](elem); ok {
-				return protoJSONUnmarshaler.Unmarshal(data, msg)
-			}
-		}
-	}
 	return json.Unmarshal(data, v)
 }
 
@@ -73,26 +59,40 @@ func (protoJSONCodec) Unmarshal(data []byte, v any) error {
 // unsupported Accept header falls back to JSON instead of selecting Kratos's
 // XML/YAML codecs, which cannot encode protobuf messages or Kratos errors.
 func selectHTTPCodec(values []string) (encoding.Codec, string) {
+	bestQ := -1.0
+	var bestCodec encoding.Codec
+	var bestContentType string
 	for _, raw := range values {
 		for item := range strings.SplitSeq(raw, ",") {
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(item))
 			if err != nil {
 				continue
 			}
-			if q, ok := params["q"]; ok && strings.TrimSpace(q) == "0" {
+			q := 1.0
+			if rawQ, ok := params["q"]; ok {
+				parsed, err := strconv.ParseFloat(strings.TrimSpace(rawQ), 64)
+				if err != nil || parsed <= 0 {
+					continue
+				}
+				q = parsed
+			}
+			if q <= bestQ {
 				continue
 			}
 			switch strings.ToLower(mediaType) {
 			case "application/protojson":
 				if codec := encoding.GetCodec("protojson"); codec != nil {
-					return codec, "application/protojson"
+					bestQ, bestCodec, bestContentType = q, codec, "application/protojson"
 				}
 			case "application/json", "application/*", "*/*":
 				if codec := encoding.GetCodec("json"); codec != nil {
-					return codec, "application/json"
+					bestQ, bestCodec, bestContentType = q, codec, "application/json"
 				}
 			}
 		}
+	}
+	if bestCodec != nil {
+		return bestCodec, bestContentType
 	}
 	return encoding.GetCodec("json"), "application/json"
 }
@@ -119,8 +119,10 @@ func errorEncoder(w http.ResponseWriter, r *http.Request, err error) {
 	if state := requestStateFromContext(r.Context()); state != nil {
 		state.setError(err)
 		if state.operation == "" {
-			if tr, ok := transport.FromServerContext(r.Context()); ok && tr.Operation() != "" {
-				state.operation = tr.Operation()
+			if tr, ok := transport.FromServerContext(r.Context()); ok {
+				if operation := transportOperation(tr); operation != "" {
+					state.operation = operation
+				}
 			}
 		}
 	}

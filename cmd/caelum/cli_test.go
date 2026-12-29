@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,8 +119,8 @@ func TestMigrateStatusAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &status); err != nil {
 		t.Fatalf("migrate status JSON error = %v, output = %q", err, output)
 	}
-	if status.Applied != 0 || status.Pending != 2 {
-		t.Fatalf("initial migration status = %+v, want applied=0 pending=2", status)
+	if status.Applied != 0 || status.Pending != 1 {
+		t.Fatalf("initial migration status = %+v, want applied=0 pending=1", status)
 	}
 
 	if _, err := runRootCommand(t, "migrate", "status", "--config", path, "--check"); err == nil {
@@ -140,7 +141,7 @@ func TestMigrateStatusAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &status); err != nil {
 		t.Fatalf("decode status after dry-run: %v", err)
 	}
-	if status.Pending != 2 {
+	if status.Pending != 1 {
 		t.Fatalf("dry-run modified migrations: %+v", status)
 	}
 
@@ -154,8 +155,8 @@ func TestMigrateStatusAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &status); err != nil {
 		t.Fatalf("decode applied status: %v", err)
 	}
-	if status.Applied != 2 || status.Pending != 0 {
-		t.Fatalf("applied migration status = %+v, want applied=2 pending=0", status)
+	if status.Applied != 1 || status.Pending != 0 {
+		t.Fatalf("applied migration status = %+v, want applied=1 pending=0", status)
 	}
 }
 
@@ -178,5 +179,22 @@ func TestMigrateInheritsPersistentFlags(t *testing.T) {
 	}
 	if cfg.HTTP.Addr != ":7777" {
 		t.Fatalf("migrate http.addr = %q, want :7777 (file)", cfg.HTTP.Addr)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func TestConfigValidateReportsOutputErrors(t *testing.T) {
+	path := writeTestConfig(t, "log:\n  level: info\n")
+	cmd := newRootCmd()
+	cmd.SetOut(failingWriter{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"config", "validate", "--config", path})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("config validate expected output write error")
 	}
 }

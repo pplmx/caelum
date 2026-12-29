@@ -34,18 +34,16 @@ func requestIDFilter(next http.Handler) http.Handler {
 func requestID() middleware.Middleware {
 	return func(handler middleware.Handler) middleware.Handler {
 		return func(ctx context.Context, req any) (reply any, err error) {
-			id := reqctx.RequestID(ctx)
-			if validRequestID(id) == "" {
-				id = generateRequestID()
-				if tr, ok := transport.FromServerContext(ctx); ok {
-					if incoming := validRequestID(tr.RequestHeader().Get(requestIDHeader)); incoming != "" {
-						id = incoming
-					}
+			tr, hasTransport := transport.FromServerContext(ctx)
+			id := validRequestID(reqctx.RequestID(ctx))
+			if id == "" {
+				raw := ""
+				if hasTransport {
+					raw = tr.RequestHeader().Get(requestIDHeader)
 				}
-			} else {
-				id = validRequestID(id)
+				id = resolveRequestID(raw)
 			}
-			if tr, ok := transport.FromServerContext(ctx); ok {
+			if hasTransport {
 				tr.ReplyHeader().Set(requestIDHeader, id)
 			}
 			ctx = reqctx.WithRequestID(ctx, id)

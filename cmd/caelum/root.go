@@ -72,9 +72,7 @@ func newRootCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if cleanup != nil {
-				defer cleanup()
-			}
+			defer cleanup()
 			return application.Run()
 		},
 	}
@@ -130,11 +128,6 @@ func newLogger(cfg *config.Config) (*slog.Logger, error) {
 	)
 	slog.SetDefault(logger)
 	return logger, nil
-}
-
-// Execute runs the root command and exits non-zero on failure.
-func Execute() {
-	ExecuteContext(context.Background())
 }
 
 // ExecuteContext runs the root command with ctx and exits non-zero on failure.

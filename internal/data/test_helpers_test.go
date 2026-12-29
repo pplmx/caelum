@@ -15,9 +15,9 @@ func openTestDB(t *testing.T) *gorm.DB {
 	cfg.DB.Driver = "sqlite"
 	cfg.DB.DSN = filepath.Join(t.TempDir(), "caelum.db")
 	cfg.DB.AutoMigrate = true
-	db, cleanup, err := NewDBConn(&cfg, slog.New(slog.DiscardHandler))
+	db, cleanup, err := NewDBConnContext(t.Context(), &cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
-		t.Fatalf("NewDBConn() error = %v", err)
+		t.Fatalf("NewDBConnContext() error = %v", err)
 	}
 	t.Cleanup(cleanup)
 	return db

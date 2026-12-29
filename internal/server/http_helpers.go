@@ -42,23 +42,31 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 func requestBodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
 			if r.ContentLength > maxBytes {
 				errorEncoder(w, r, payloadTooLargeError())
 				return
 			}
 
-			limited := http.MaxBytesReader(w, r.Body, maxBytes)
-			if state := requestStateFromContext(r.Context()); state != nil {
-				r.Body = &boundedBody{ReadCloser: limited, state: state}
-			} else {
-				r.Body = limited
+			r.Body = &boundedBody{
+				ReadCloser: http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes),
+				state:      requestStateFromContext(r.Context()),
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+func unwrapResponseWriter(w http.ResponseWriter) http.ResponseWriter {
+	for {
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return w
+		}
+		next := unwrapper.Unwrap()
+		if next == nil || next == w {
+			return w
+		}
+		w = next
 	}
 }
 

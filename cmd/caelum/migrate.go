@@ -48,11 +48,11 @@ func newMigrateCmd(opts *cliOptions) *cobra.Command {
 				return err
 			}
 			cfg.DB.AutoMigrate = true
-			if _, cleanup, err := data.NewDBConnContext(cmd.Context(), cfg, logger); err != nil {
+			_, cleanup, err := data.NewDBConnContext(cmd.Context(), cfg, logger)
+			if err != nil {
 				return err
-			} else if cleanup != nil {
-				defer cleanup()
 			}
+			defer cleanup()
 			logger.Info("database schema migrated", slog.String("driver", cfg.DB.Driver))
 			return nil
 		},
@@ -173,9 +173,15 @@ func showMigrationStatus(
 		}
 		if dryRun {
 			if report.Pending > 0 {
-				fmt.Fprintf(out, "dry_run: %d pending migration(s) would be applied\n", report.Pending)
-			} else {
-				fmt.Fprintln(out, "dry_run: no pending migrations")
+				if _, err := fmt.Fprintf(
+					out,
+					"dry_run: %d pending migration(s) would be applied\n",
+					report.Pending,
+				); err != nil {
+					return err
+				}
+			} else if _, err := fmt.Fprintln(out, "dry_run: no pending migrations"); err != nil {
+				return err
 			}
 		}
 	}

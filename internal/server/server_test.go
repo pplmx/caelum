@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/transport"
@@ -163,6 +164,11 @@ func TestGRPCTracingSanitizesErrorWithoutChangingReturnedError(t *testing.T) {
 		if strings.Contains(event.Name, "alice@example.com") {
 			t.Fatalf("gRPC span event leaked cause: %q", event.Name)
 		}
+		for _, attr := range event.Attributes {
+			if strings.Contains(attr.Value.String(), "alice@example.com") {
+				t.Fatalf("gRPC span event attribute leaked cause: %s=%s", attr.Key, attr.Value.String())
+			}
+		}
 	}
 }
 
@@ -210,8 +216,115 @@ func TestHTTPObservationTracingSanitizesError(t *testing.T) {
 		if strings.Contains(event.Name, "alice@example.com") {
 			t.Fatalf("span event leaked cause: %q", event.Name)
 		}
+		for _, attr := range event.Attributes {
+			if strings.Contains(attr.Value.String(), "alice@example.com") {
+				t.Fatalf("span event attribute leaked cause: %s=%s", attr.Key, attr.Value.String())
+			}
+		}
 	}
 	if strings.Contains(logs.String(), "alice@example.com") {
 		t.Fatalf("HTTP log leaked cause: %q", logs.String())
+	}
+}
+
+func TestSelectHTTPCodecQValues(t *testing.T) {
+	tests := []struct {
+		name            string
+		accept          []string
+		wantContentType string
+	}{
+		{
+			name:            "zero q value is rejected",
+			accept:          []string{"application/json;q=0.0, application/protojson"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "higher q value wins",
+			accept:          []string{"application/json;q=0.1, application/protojson;q=0.9"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "equal q keeps header order",
+			accept:          []string{"application/json, application/protojson"},
+			wantContentType: "application/json",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, got := selectHTTPCodec(tt.accept); got != tt.wantContentType {
+				t.Fatalf("selectHTTPCodec(%v) content type = %q, want %q", tt.accept, got, tt.wantContentType)
+			}
+		})
+	}
+}
+
+func TestObservationSpanErrorForDirect5xx(t *testing.T) {
+	previousProvider := otel.GetTracerProvider()
+	t.Cleanup(func() { otel.SetTracerProvider(previousProvider) })
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	otel.SetTracerProvider(provider)
+
+	var logs bytes.Buffer
+	filter := httpObservationFilter{
+		logger:         slog.New(slog.NewTextHandler(&logs, nil)),
+		tracingEnabled: true,
+	}
+	handler := filter.Apply(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", recorder.Code)
+	}
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("span count = %d, want 1", len(spans))
+	}
+	if spans[0].Status.Code != codes.Error {
+		t.Fatalf("span status = %v, want Error", spans[0].Status.Code)
+	}
+}
+
+type deadlineResponseWriter struct {
+	header   http.Header
+	deadline time.Time
+}
+
+func (w *deadlineResponseWriter) Header() http.Header            { return w.header }
+func (w *deadlineResponseWriter) Write(data []byte) (int, error) { return len(data), nil }
+func (w *deadlineResponseWriter) WriteHeader(int)                {}
+func (w *deadlineResponseWriter) SetReadDeadline(t time.Time) error {
+	w.deadline = t
+	return nil
+}
+
+func TestBeginBodyReadRestoresServerReadDeadline(t *testing.T) {
+	writer := &deadlineResponseWriter{header: make(http.Header)}
+	state := &httpRequestState{
+		start:             time.Now(),
+		readTimeout:       5 * time.Second,
+		serverReadTimeout: 15 * time.Second,
+		writer:            writer,
+	}
+	finish := state.beginBodyRead()
+	finish()
+	if want := state.start.Add(15 * time.Second); !writer.deadline.Equal(want) {
+		t.Fatalf("restored deadline = %v, want %v", writer.deadline, want)
+	}
+}
+
+type responseWriterUnwrapper struct {
+	http.ResponseWriter
+}
+
+func (w responseWriterUnwrapper) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestUnwrapResponseWriter(t *testing.T) {
+	base := httptest.NewRecorder()
+	wrapped := responseWriterUnwrapper{ResponseWriter: base}
+	if got := unwrapResponseWriter(wrapped); got != base {
+		t.Fatalf("unwrapResponseWriter() = %T, want base recorder", got)
 	}
 }

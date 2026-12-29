@@ -18,16 +18,17 @@ import (
 type httpRequestStateKey struct{}
 
 type httpRequestState struct {
-	start        time.Time
-	status       int
-	wroteHeader  bool
-	operation    string
-	errorCode    int
-	errorReason  string
-	errorMessage string
-	bodyExceeded bool
-	readTimeout  time.Duration
-	writer       http.ResponseWriter
+	start             time.Time
+	status            int
+	wroteHeader       bool
+	operation         string
+	errorCode         int
+	errorReason       string
+	errorMessage      string
+	bodyExceeded      bool
+	readTimeout       time.Duration
+	serverReadTimeout time.Duration
+	writer            http.ResponseWriter
 }
 
 func requestStateFromContext(ctx context.Context) *httpRequestState {
@@ -60,7 +61,11 @@ func (s *httpRequestState) beginBodyRead() func() {
 		return func() {}
 	}
 	return func() {
-		_ = controller.SetReadDeadline(time.Time{})
+		restore := time.Time{}
+		if s.serverReadTimeout > 0 {
+			restore = s.start.Add(s.serverReadTimeout)
+		}
+		_ = controller.SetReadDeadline(restore)
 	}
 }
 
@@ -90,11 +95,12 @@ func (w *trackingResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 type httpObservationFilter struct {
-	logger         *slog.Logger
-	metrics        *metrics.Registry
-	metricsEnabled bool
-	tracingEnabled bool
-	readTimeout    time.Duration
+	logger            *slog.Logger
+	metrics           *metrics.Registry
+	metricsEnabled    bool
+	tracingEnabled    bool
+	readTimeout       time.Duration
+	serverReadTimeout time.Duration
 }
 
 func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
@@ -104,10 +110,11 @@ func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		state := &httpRequestState{
-			start:       time.Now(),
-			status:      http.StatusOK,
-			readTimeout: f.readTimeout,
-			writer:      w,
+			start:             time.Now(),
+			status:            http.StatusOK,
+			readTimeout:       f.readTimeout,
+			serverReadTimeout: f.serverReadTimeout,
+			writer:            w,
 		}
 		ctx := context.WithValue(r.Context(), httpRequestStateKey{}, state)
 
@@ -130,7 +137,7 @@ func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
 		tracker := &trackingResponseWriter{ResponseWriter: w, state: state}
 
 		stopInFlight := func() {}
-		if f.metrics != nil && f.metricsEnabled {
+		if f.metricsEnabled {
 			stopInFlight = f.metrics.TrackInFlight("http")
 		}
 		defer stopInFlight()
@@ -151,15 +158,19 @@ func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
 		}
 		latency := time.Since(state.start)
 
-		if f.metrics != nil && f.metricsEnabled {
+		if f.metricsEnabled {
 			f.metrics.Observe("http", operation, code, reason, latency)
 		}
 		logServerRequest(ctx, logger, "http", operation, code, reason, state.errorMessage, latency)
 		if span != nil {
 			span.SetName(operation)
 			span.SetAttributes(attribute.Int("http.response.status_code", state.status))
-			if state.errorCode != 0 {
-				span.SetStatus(codes.Error, state.errorMessage)
+			if state.errorCode != 0 || state.status >= http.StatusInternalServerError {
+				message := state.errorMessage
+				if message == "" {
+					message = http.StatusText(code)
+				}
+				span.SetStatus(codes.Error, message)
 			} else {
 				span.SetStatus(codes.Ok, "OK")
 			}

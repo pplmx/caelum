@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"strings"
@@ -18,9 +19,9 @@ func TestPostgresMigrationStatus(t *testing.T) {
 	}
 	cfg := newPostgresTestConfig(t, dsn)
 	logger := slog.New(slog.DiscardHandler)
-	db, cleanup, err := data.NewDBConn(cfg, logger)
+	db, cleanup, err := data.NewDBConnContext(t.Context(), cfg, logger)
 	if err != nil {
-		t.Fatalf("NewDBConn() error = %v", err)
+		t.Fatalf("NewDBConnContext() error = %v", err)
 	}
 	t.Cleanup(cleanup)
 
@@ -28,13 +29,12 @@ func TestPostgresMigrationStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationStatuses() error = %v", err)
 	}
-	if len(statuses) != 2 {
-		t.Fatalf("status count = %d, want 2", len(statuses))
+	if len(statuses) != 1 {
+		t.Fatalf("status count = %d, want 1", len(statuses))
 	}
-	for _, status := range statuses {
-		if status.State != "applied" || status.AppliedAt.IsZero() {
-			t.Fatalf("migration %d = %+v, want applied with timestamp", status.Version, status)
-		}
+	if statuses[0].Version != 1 || statuses[0].Name != "00001_init.sql" ||
+		statuses[0].State != "applied" || statuses[0].AppliedAt.IsZero() {
+		t.Fatalf("migration = %+v, want version 1 00001_init.sql applied with timestamp", statuses[0])
 	}
 }
 
@@ -55,7 +55,7 @@ func TestConcurrentPostgresMigrations(t *testing.T) {
 		wg.Go(func() {
 			workerCfg := *cfg
 			<-start
-			_, cleanup, err := data.NewDBConn(&workerCfg, logger)
+			_, cleanup, err := data.NewDBConnContext(context.Background(), &workerCfg, logger)
 			if err != nil {
 				errs <- err
 				return
@@ -67,6 +67,6 @@ func TestConcurrentPostgresMigrations(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		t.Errorf("concurrent NewDBConn() error = %v", err)
+		t.Errorf("concurrent NewDBConnContext() error = %v", err)
 	}
 }

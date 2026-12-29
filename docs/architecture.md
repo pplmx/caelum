@@ -107,19 +107,20 @@ HTTP request flow has two layers:
      outer observation filter, performs privacy-safe panic recovery, and runs
      protobuf validation. The outer filter logs and measures all HTTP requests,
      including requests rejected before middleware runs.
-   - gRPC middleware performs request ID propagation, optional tracing,
+   - gRPC unary middleware performs request ID propagation, optional tracing,
      Prometheus metrics, structured logging, privacy-safe recovery, and
-     validation.
+     validation. Streaming RPCs, including `Health.Watch`, bypass the unary
+     middleware chain.
 
 Request ID and metrics behavior:
 
 - Every HTTP response has `X-Request-ID`; gRPC replies may carry it in reply
   metadata. Incoming IDs are validated (up to 64 ASCII alphanumeric plus `.`,
   `_`, `-`); invalid or missing IDs generate a random 16-byte hex ID.
-- Metrics include `kind`, `operation`, `code`, and `reason`. Successful API
-  calls use the RPC operation name; bind errors use the matched route template;
-  pre-routing failures (404/405/413) use `http:<method>`; health/metrics probes
-  use their static path. The operation label remains bounded.
+- Metrics include `kind`, `operation`, `code`, and `reason`. Matched HTTP
+  requests use the matched route template; pre-routing failures (404/405/413)
+  use `http:<method>`; health/metrics probes use their static path. gRPC
+  requests use the RPC operation name. The operation label remains bounded.
 - Request logging records operation, code, reason, latency, error message,
   request ID, and trace/span IDs. Causes, request payloads, and arbitrary
   internal error strings are never logged.
@@ -141,11 +142,13 @@ Request ID and metrics behavior:
 ## API contract and code generation
 
 The protobuf contract lives in `api/caelum/v1` and is generated in-place with Buf.
-Plugins are pinned in `buf.gen.yaml`:
+Remote plugins are pinned in `buf.gen.yaml`; the local plugin version is pinned
+in the `Makefile`:
 
 - `buf.build/protocolbuffers/go` v1.36.12
 - `buf.build/grpc/go` v1.6.2
-- local `protoc-gen-go-http` v3 matching Kratos v3
+- local `protoc-gen-go-http` v3 (installed by `make proto-tools` from
+  `PROTOC_GEN_GO_HTTP_VERSION` in the `Makefile`)
 
 Typical workflow:
 
@@ -156,7 +159,7 @@ make proto-check   # formatting and lint verification (used in CI)
 make proto-breaking # compare API against the main branch
 ```
 
-All HTTP routes use the `/api/v1` prefix. List endpoints, including the comment
+All API HTTP routes use the `/api/v1` prefix. List endpoints, including the comment
 thread endpoint, accept optional `page`/`page_size` parameters with defaults of
 1 and 10 and a maximum page size of 100. List responses include `totalCount` in
 JSON (`total_count` in protobuf, or in snake_case requests); all JSON response
@@ -291,7 +294,7 @@ development or tests.
 
 ## Persistence
 
-`internal/data.NewDBConn` opens SQLite or PostgreSQL with GORM error
+`internal/data.NewDBConnContext` opens SQLite or PostgreSQL with GORM error
 translation, UTC timestamps, a structured GORM logger, and a startup ping that
 fails fast on connectivity errors. SQLite uses a single connection with
 `busy_timeout`, foreign-key enforcement, and for file databases WAL journal mode
@@ -310,11 +313,9 @@ query-aligned composite indexes for post and comment listings.
 
 Migration compatibility:
 
-- The baseline migration uses `IF NOT EXISTS` for tables and indexes so
-  databases created by the previous GORM AutoMigrate workflow can be adopted in
-  place without losing data. A follow-up migration adds the nonblank constraints
-  missing from old schemas (native constraints on PostgreSQL, equivalent
-  triggers on SQLite).
+- The baseline migration creates the complete schema from scratch. Databases
+  created by older unreleased schemas are not adopted in place and should be
+  recreated or migrated explicitly before deployment.
 - PostgreSQL migrations use a session-level advisory lock and a 5-minute
   startup migration timeout. Multi-replica deployments should still prefer an
   explicit migration job (`db.auto_migrate=false`) when schema changes are large.
@@ -348,8 +349,8 @@ Domain errors are translated at the data boundary:
   cause is preserved only for in-process callers and is not logged or traced.
 
 Deletes are hard deletes so unique name and slug constraints are released.
-Database cleanup is returned by `data.NewDBConn` and deferred by the CLI, so
-connections close on both graceful shutdown and startup failures.
+Database cleanup is returned by `data.NewDBConnContext` and deferred by the CLI,
+so connections close on both graceful shutdown and startup failures.
 
 ## Validation and invariants
 
@@ -368,9 +369,8 @@ gRPC behavior.
   `internal/reqctx`, `internal/server`, `internal/service`, and `internal/tracing`
   contain focused unit tests: slug fuzz seeds, config defaults/validation,
   Cobra/Viper flag precedence, duration parsing, SQL redaction, SQLite
-  pragma/migration tests, legacy AutoMigrate migration adoption, comment
-  thread pagination/deep deletion, sanitized logging/recovery/tracing, codec
-  fallback, and error mapping.
+  pragma/migration tests, comment thread pagination/deep deletion, sanitized
+  logging/recovery/tracing, codec fallback, and error mapping.
 - `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,
   covering success, validation, not-found, conflict, pagination, cascading
   deletes, comment privacy/depth/thread pagination, tag limits, codec behavior,

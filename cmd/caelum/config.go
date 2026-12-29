@@ -63,18 +63,41 @@ func newConfigValidateCmd(opts *cliOptions) *cobra.Command {
 				return encoder.Encode(summary)
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "configuration is valid")
-			fmt.Fprintf(out, "  db.driver: %s\n", summary.DBDriver)
-			fmt.Fprintf(out, "  db.auto_migrate: %t\n", summary.DBAutoMigrate)
-			fmt.Fprintf(out, "  http.addr: %s\n", summary.HTTPAddr)
-			fmt.Fprintf(out, "  grpc.addr: %s\n", summary.GRPCAddr)
-			fmt.Fprintf(out, "  grpc.reflection: %t\n", summary.GRPCReflection)
-			fmt.Fprintf(out, "  log.level: %s\n", summary.LogLevel)
-			fmt.Fprintf(out, "  log.format: %s\n", summary.LogFormat)
-			fmt.Fprintf(out, "  log.add_source: %t\n", summary.LogAddSource)
-			fmt.Fprintf(out, "  metrics.enabled: %t\n", summary.MetricsEnabled)
-			fmt.Fprintf(out, "  tracing.enabled: %t\n", summary.TracingEnabled)
-			return nil
+			writef := func(format string, args ...any) error {
+				_, err := fmt.Fprintf(out, format, args...)
+				return err
+			}
+			if err := writef("configuration is valid\n"); err != nil {
+				return err
+			}
+			if err := writef("  db.driver: %s\n", summary.DBDriver); err != nil {
+				return err
+			}
+			if err := writef("  db.auto_migrate: %t\n", summary.DBAutoMigrate); err != nil {
+				return err
+			}
+			if err := writef("  http.addr: %s\n", summary.HTTPAddr); err != nil {
+				return err
+			}
+			if err := writef("  grpc.addr: %s\n", summary.GRPCAddr); err != nil {
+				return err
+			}
+			if err := writef("  grpc.reflection: %t\n", summary.GRPCReflection); err != nil {
+				return err
+			}
+			if err := writef("  log.level: %s\n", summary.LogLevel); err != nil {
+				return err
+			}
+			if err := writef("  log.format: %s\n", summary.LogFormat); err != nil {
+				return err
+			}
+			if err := writef("  log.add_source: %t\n", summary.LogAddSource); err != nil {
+				return err
+			}
+			if err := writef("  metrics.enabled: %t\n", summary.MetricsEnabled); err != nil {
+				return err
+			}
+			return writef("  tracing.enabled: %t\n", summary.TracingEnabled)
 		},
 	}
 	addServerFlags(cmd, defaults)

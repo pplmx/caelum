@@ -68,9 +68,9 @@ func newTestEnvWithLogger(
 		mutate(cfg)
 	}
 
-	gormDB, cleanup, err := data.NewDBConn(cfg, logger)
+	gormDB, cleanup, err := data.NewDBConnContext(t.Context(), cfg, logger)
 	if err != nil {
-		t.Fatalf("NewDBConn() error = %v", err)
+		t.Fatalf("NewDBConnContext() error = %v", err)
 	}
 	t.Cleanup(cleanup)
 

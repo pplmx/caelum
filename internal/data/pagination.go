@@ -24,15 +24,12 @@ func pageOffset(page, pageSize uint32) (int, bool) {
 	return int(offset), true
 }
 
-// listPage counts and fetches a normalized page from a GORM query.
+// listPage counts and fetches a page from a GORM query.
 func listPage[T any](
 	query *gorm.DB,
 	page, pageSize uint32,
 	order string,
 ) ([]T, uint32, error) {
-	page = biz.NormalizePage(page)
-	pageSize = biz.NormalizePageSize(pageSize)
-
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err

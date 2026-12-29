@@ -11,7 +11,6 @@ import (
 	caelumv1 "github.com/pplmx/caelum/api/caelum/v1"
 	"github.com/pplmx/caelum/internal/config"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestMetricsEndpoint(t *testing.T) {
@@ -45,10 +44,9 @@ func TestMetricsEndpoint(t *testing.T) {
 	metricsBody := string(raw)
 	for _, want := range []string{
 		"go_goroutines",
-		"caelum_server_requests_total",
-		`code="200"`,
-		`reason="OK"`,
-		`kind="http"`,
+		`caelum_server_requests_total{code="200",kind="http",operation="/api/v1/posts",reason="OK"} 1`,
+		`caelum_server_request_duration_seconds_count{kind="http",operation="/api/v1/posts"} 1`,
+		`caelum_server_requests_in_flight{kind="http"} 1`,
 	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("GET /metrics body does not contain %q", want)
@@ -58,28 +56,9 @@ func TestMetricsEndpoint(t *testing.T) {
 
 func TestMetricsGRPC(t *testing.T) {
 	t.Parallel()
-	env := newTestEnvWithConfig(t, func(cfg *config.Config) {
-		cfg.Metrics.Enabled = true
-	})
+	env := newTestEnv(t)
+	conn := env.startGRPC()
 
-	endpoint, err := env.grpcServer.Endpoint()
-	if err != nil {
-		t.Fatalf("gRPC Endpoint() error = %v", err)
-	}
-	go func() {
-		_ = env.grpcServer.Start(t.Context())
-	}()
-	t.Cleanup(func() {
-		_ = env.grpcServer.Stop(context.Background())
-	})
-
-	conn, err := grpc.NewClient(endpoint.Host, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("grpc.NewClient() error = %v", err)
-	}
-	t.Cleanup(func() {
-		_ = conn.Close()
-	})
 	rpcCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := caelumv1.NewPostServiceClient(conn).GetPost(
@@ -104,7 +83,12 @@ func TestMetricsGRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	metricsBody := string(raw)
-	for _, want := range []string{`kind="grpc"`, `reason="NOT_FOUND"`} {
+	for _, want := range []string{
+		`kind="grpc"`,
+		`reason="NOT_FOUND"`,
+		`caelum_server_requests_total{code="404",kind="grpc",operation="/caelum.v1.PostService/GetPost",reason="NOT_FOUND"} 1`,
+		`caelum_server_request_duration_seconds_count{kind="grpc",operation="/caelum.v1.PostService/GetPost"} 1`,
+	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("GET /metrics body does not contain %q", want)
 		}
@@ -154,12 +138,10 @@ func TestMetricsBindAndRoutingErrors(t *testing.T) {
 	}
 	metricsBody := string(raw)
 	for _, want := range []string{
-		`code="400"`,
-		`reason="CODEC"`,
-		`operation="/api/v1/posts"`,
-		`code="404"`,
-		`reason="NOT_FOUND"`,
-		`operation="http:get"`,
+		`caelum_server_requests_total{code="400",kind="http",operation="/api/v1/posts",reason="CODEC"} 1`,
+		`caelum_server_request_duration_seconds_count{kind="http",operation="/api/v1/posts"} 1`,
+		`caelum_server_requests_total{code="404",kind="http",operation="http:get",reason="NOT_FOUND"} 1`,
+		`caelum_server_request_duration_seconds_count{kind="http",operation="http:get"} 1`,
 	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("GET /metrics body does not contain %q", want)

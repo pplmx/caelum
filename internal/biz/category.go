@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -41,17 +40,7 @@ func (uc *CategoryUseCase) CreateCategory(ctx context.Context, c *Category) (*Ca
 	if c == nil {
 		return nil, invalidf("category is required")
 	}
-	name := strings.TrimSpace(c.Name)
-	if err := requireText("name", name, 255); err != nil {
-		return nil, err
-	}
-	c.Name = name
-	if c.Slug == "" {
-		c.Slug = Slugify(name)
-	} else {
-		c.Slug = strings.TrimSpace(c.Slug)
-	}
-	if err := validateSlug(c.Slug); err != nil {
+	if err := normalizeNameSlug(&c.Name, &c.Slug); err != nil {
 		return nil, err
 	}
 
@@ -60,7 +49,7 @@ func (uc *CategoryUseCase) CreateCategory(ctx context.Context, c *Category) (*Ca
 		c.Slug = slug
 		return uc.repo.CreateCategory(ctx, c)
 	}, func() (bool, error) {
-		return uc.nameTaken(ctx, name, 0)
+		return uc.nameTaken(ctx, c.Name, 0)
 	})
 }
 
@@ -72,17 +61,7 @@ func (uc *CategoryUseCase) UpdateCategory(ctx context.Context, c *Category) (*Ca
 	if c.ID == 0 {
 		return nil, invalidf("category id is required")
 	}
-	name := strings.TrimSpace(c.Name)
-	if err := requireText("name", name, 255); err != nil {
-		return nil, err
-	}
-	c.Name = name
-	if c.Slug == "" {
-		c.Slug = Slugify(name)
-	} else {
-		c.Slug = strings.TrimSpace(c.Slug)
-	}
-	if err := validateSlug(c.Slug); err != nil {
+	if err := normalizeNameSlug(&c.Name, &c.Slug); err != nil {
 		return nil, err
 	}
 
@@ -91,7 +70,7 @@ func (uc *CategoryUseCase) UpdateCategory(ctx context.Context, c *Category) (*Ca
 		c.Slug = slug
 		return uc.repo.UpdateCategory(ctx, c)
 	}, func() (bool, error) {
-		return uc.nameTaken(ctx, name, c.ID)
+		return uc.nameTaken(ctx, c.Name, c.ID)
 	})
 }
 

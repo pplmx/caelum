@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"time"
 
 	"github.com/pplmx/caelum/internal/biz"
 	"github.com/pplmx/caelum/internal/data/model"
@@ -19,44 +18,32 @@ func NewTagRepository(db *gorm.DB) biz.TagRepo {
 }
 
 func (r *tagRepository) CreateTag(ctx context.Context, tag *biz.Tag) (*biz.Tag, error) {
-	m := &model.Tag{Name: tag.Name, Slug: tag.Slug}
-	if err := r.db.WithContext(ctx).Create(m).Error; err != nil {
-		return nil, translateError(err)
-	}
-	return tagFromModel(m), nil
+	return createNamed(
+		ctx,
+		r.db,
+		&model.Tag{Name: tag.Name, Slug: tag.Slug},
+		tagFromModel,
+	)
 }
 
 func (r *tagRepository) UpdateTag(ctx context.Context, tag *biz.Tag) (*biz.Tag, error) {
-	result := r.db.WithContext(ctx).Model(&model.Tag{}).
-		Where("id = ?", tag.ID).
-		Updates(map[string]any{
-			"name":       tag.Name,
-			"slug":       tag.Slug,
-			"updated_at": time.Now().UTC(),
-		})
-	if result.Error != nil {
-		return nil, translateError(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return nil, biz.ErrNotFound
-	}
-	return r.GetTagByID(ctx, tag.ID)
+	return updateNamed(
+		ctx,
+		r.db,
+		&model.Tag{},
+		tag.ID,
+		tag.Name,
+		tag.Slug,
+		r.GetTagByID,
+	)
 }
 
 func (r *tagRepository) GetTagByID(ctx context.Context, id uint32) (*biz.Tag, error) {
-	var m model.Tag
-	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
-		return nil, translateError(err)
-	}
-	return tagFromModel(&m), nil
+	return getNamedByID(ctx, r.db, id, tagFromModel)
 }
 
 func (r *tagRepository) GetTagByName(ctx context.Context, name string) (*biz.Tag, error) {
-	var m model.Tag
-	if err := r.db.WithContext(ctx).Where("name = ?", name).First(&m).Error; err != nil {
-		return nil, translateError(err)
-	}
-	return tagFromModel(&m), nil
+	return getNamedByName(ctx, r.db, name, tagFromModel)
 }
 
 func (r *tagRepository) GetTagsByIDs(ctx context.Context, ids []uint32) ([]*biz.Tag, error) {
@@ -75,28 +62,11 @@ func (r *tagRepository) GetTagsByIDs(ctx context.Context, ids []uint32) ([]*biz.
 }
 
 func (r *tagRepository) ListTags(ctx context.Context, page, pageSize uint32) ([]*biz.Tag, uint32, error) {
-	query := r.db.WithContext(ctx).Model(&model.Tag{})
-	models, totalCount, err := listPage[model.Tag](query, page, pageSize, "id ASC")
-	if err != nil {
-		return nil, 0, err
-	}
-
-	tags := make([]*biz.Tag, len(models))
-	for i := range models {
-		tags[i] = tagFromModel(&models[i])
-	}
-	return tags, totalCount, nil
+	return listNamed(ctx, r.db, page, pageSize, tagFromModel)
 }
 
 func (r *tagRepository) DeleteTag(ctx context.Context, id uint32) error {
-	result := r.db.WithContext(ctx).Delete(&model.Tag{}, id)
-	if result.Error != nil {
-		return translateError(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return biz.ErrNotFound
-	}
-	return nil
+	return deleteNamed[model.Tag](ctx, r.db, id)
 }
 
 func tagFromModel(m *model.Tag) *biz.Tag {

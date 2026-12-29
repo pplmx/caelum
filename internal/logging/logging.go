@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 
 	kratoslog "github.com/go-kratos/kratos/v3/log"
 	"github.com/pplmx/caelum/internal/config"
@@ -20,8 +19,8 @@ func New(cfg config.LogConfig, w io.Writer) (*slog.Logger, error) {
 	}
 
 	var format kratoslog.Format
-	switch strings.ToLower(strings.TrimSpace(cfg.Format)) {
-	case "", "text":
+	switch cfg.Format {
+	case "text":
 		format = kratoslog.FormatText
 	case "json":
 		format = kratoslog.FormatJSON
@@ -38,12 +37,12 @@ func New(cfg config.LogConfig, w io.Writer) (*slog.Logger, error) {
 			"password", "token", "secret", "authorization", "cookie", "api_key", "apikey",
 		)),
 	)
-	return kratoslog.NewLogger(handler), nil
+	return slog.New(handler), nil
 }
 
 func parseLevel(raw string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "info":
+	switch raw {
+	case "info":
 		return slog.LevelInfo, nil
 	case "debug":
 		return slog.LevelDebug, nil

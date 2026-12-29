@@ -1,6 +1,7 @@
 package test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -57,9 +58,12 @@ func TestRequestIDAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("GET /api/v1/posts: %v", err)
 	}
 	defer invalidResp.Body.Close()
+	if invalidResp.StatusCode != http.StatusOK {
+		t.Fatalf("invalid request ID response status = %d, want 200", invalidResp.StatusCode)
+	}
 	generated := invalidResp.Header.Get("X-Request-ID")
-	if generated == "" || generated == "invalid request id" || len(generated) != 32 {
-		t.Fatalf("generated X-Request-ID = %q, want 32 hex characters", generated)
+	if len(generated) != 32 || strings.Trim(generated, "0123456789abcdef") != "" {
+		t.Fatalf("generated X-Request-ID = %q, want 32 lowercase hex characters", generated)
 	}
 }
 
@@ -227,8 +231,16 @@ func TestUnsupportedAcceptFallsBackToJSON(t *testing.T) {
 			if got := resp.Header.Get("Content-Type"); got != "application/json" {
 				t.Fatalf("Content-Type = %q, want application/json", got)
 			}
-			if strings.HasPrefix(strings.TrimSpace(string(raw)), "<") {
-				t.Fatalf("response must be JSON, got %q", raw)
+			var decoded map[string]any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("response is not JSON: %v, body = %q", err, raw)
+			}
+			if tc.wantStatus == http.StatusNotFound {
+				if decoded["reason"] != "NOT_FOUND" {
+					t.Fatalf("error response reason = %v, want NOT_FOUND", decoded["reason"])
+				}
+			} else if decoded["totalCount"] != float64(0) {
+				t.Fatalf("list response totalCount = %v, want 0", decoded["totalCount"])
 			}
 		})
 	}

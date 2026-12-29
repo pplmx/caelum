@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - add startup database ping, SQLite WAL journaling, and query-aligned indexes
 - add comment thread pagination, comment depth limits, and write-only email
   handling
-- add legacy AutoMigrate schema adoption, PostgreSQL migration session locking,
-  and Markdown linting with rumdl
+- add PostgreSQL migration session locking and Markdown linting with rumdl
 
 ### Changed
 
@@ -60,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - expand CI with concurrency control, vet, shuffled race tests, proto drift
   checks, formatting, module tidiness, and PostgreSQL integration tests
 - make category and tag updates single-statement atomic updates
+- use matched HTTP route templates for operation labels in metrics, logs, and
+  spans
 - reject unknown configuration keys during decoding
 - handle chunked oversized request bodies as HTTP 413
 - redact cookies and API keys in structured logs and add a restrictive Content-Security-Policy header
@@ -100,8 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tags consistently across transports and databases
 - cap comment nesting and delete comment subtrees leaf-to-root so deep threads
   cannot exceed SQLite trigger depth
-- serialize PostgreSQL migrations and adopt legacy AutoMigrate databases with
-  idempotent baseline migrations and missing-constraint reconciliation
+- serialize PostgreSQL migrations with an advisory session lock
 - report gRPC conflict errors as AlreadyExists and sanitize request logs,
   panic recovery, HTTP tracing, and gRPC telemetry
 - fix config defaults/test drift, duration parsing without units, negative
@@ -110,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Cache-Control: no-store`
 - no longer log request payloads or internal error causes during panic recovery
   and request processing
+- make migration status inspection read-only on fresh databases, restore HTTP
+  read deadlines after body decoding, and reject unitless zero durations
+- normalize Prometheus reason labels for raw gRPC status errors and avoid
+  duplicate log context attributes
 
 ### Removed
 
@@ -117,3 +121,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove Kratos v2 and its contrib validation middleware dependency
 - remove the no-op tracing middleware from the Kratos v2 setup
 - remove legacy category/tag description and count columns and legacy driver aliases
+- remove legacy AutoMigrate schema adoption migrations and the unused `gen`
+  Makefile alias

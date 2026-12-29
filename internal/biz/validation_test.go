@@ -2,20 +2,18 @@ package biz
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 func TestCandidateSlugRespectsMaxLength(t *testing.T) {
 	base := strings.Repeat("a", maxSlugRunes)
 	for attempt := 2; attempt <= maxSlugAttempts; attempt++ {
-		slug := candidateSlug(base, attempt)
-		if utf8.RuneCountInString(slug) > maxSlugRunes {
-			t.Fatalf("attempt %d slug length = %d, want <= %d", attempt, utf8.RuneCountInString(slug), maxSlugRunes)
-		}
-		if strings.HasPrefix(slug, "-") || strings.HasSuffix(slug, "-") || strings.Contains(slug, "--") {
-			t.Fatalf("attempt %d produced invalid slug %q", attempt, slug)
+		suffix := fmt.Sprintf("-%d", attempt)
+		want := strings.Repeat("a", maxSlugRunes-len(suffix)) + suffix
+		if slug := candidateSlug(base, attempt); slug != want {
+			t.Fatalf("candidateSlug(attempt=%d) = %q, want %q", attempt, slug, want)
 		}
 	}
 }
@@ -87,5 +85,13 @@ func TestPostUseCaseRejectsInvalidListOptions(t *testing.T) {
 	}
 	if _, _, err := uc.List(t.Context(), &ListOptions{Author: strings.Repeat("a", 256)}); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("List(long author) error = %v, want ErrInvalidArgument", err)
+	}
+}
+
+func TestPostUseCaseRejectsEmptyStatusOnUpdate(t *testing.T) {
+	uc := NewPostUseCase(nil, nil, nil)
+	_, err := uc.Update(t.Context(), 1, PostInput{Title: "Title", Content: "body"})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Update(empty status) error = %v, want ErrInvalidArgument", err)
 	}
 }

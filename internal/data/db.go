@@ -19,15 +19,10 @@ const (
 	migrationTimeout   = 5 * time.Minute
 )
 
-// NewDBConn opens the configured database, verifies connectivity, optionally
-// applies pending versioned migrations, and returns a cleanup function that
-// closes the connection pool.
-func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error) {
-	return NewDBConnContext(context.Background(), cfg, logger)
-}
-
-// NewDBConnContext is NewDBConn with a caller-provided context. Cancellation
-// interrupts database ping and startup migrations.
+// NewDBConnContext opens the configured database, verifies connectivity,
+// optionally applies pending versioned migrations, and returns a cleanup
+// function that closes the connection pool. Cancellation interrupts database
+// ping and startup migrations.
 func NewDBConnContext(
 	ctx context.Context,
 	cfg *config.Config,
@@ -110,9 +105,6 @@ func pingDB(ctx context.Context, db *gorm.DB) error {
 }
 
 func connectSQLite(dsn string, gormConfig *gorm.Config) (*gorm.DB, error) {
-	if dsn == "" {
-		dsn = ":memory:"
-	}
 	db, err := gorm.Open(sqlite.Open(withSQLitePragmas(dsn)), gormConfig)
 	if err != nil {
 		return nil, err
@@ -156,15 +148,10 @@ func withSQLitePragmas(dsn string) string {
 }
 
 func isSQLiteMemory(dsn string) bool {
-	return dsn == ":memory:" ||
-		strings.Contains(dsn, ":memory:") ||
-		strings.Contains(dsn, "mode=memory")
+	return strings.Contains(dsn, ":memory:") || strings.Contains(dsn, "mode=memory")
 }
 
 func connectPostgres(dbCfg config.DBConfig, gormConfig *gorm.Config) (*gorm.DB, error) {
-	if strings.TrimSpace(dbCfg.DSN) == "" {
-		return nil, errors.New("postgres dsn is required")
-	}
 	db, err := gorm.Open(postgres.Open(dbCfg.DSN), gormConfig)
 	if err != nil {
 		return nil, err
@@ -174,16 +161,10 @@ func connectPostgres(dbCfg config.DBConfig, gormConfig *gorm.Config) (*gorm.DB, 
 	if err != nil {
 		return nil, err
 	}
-	maxOpen := dbCfg.MaxOpenConns
-	maxIdle := min(max(dbCfg.MaxIdleConns, 0), maxOpen)
-	sqlDB.SetMaxOpenConns(maxOpen)
-	sqlDB.SetMaxIdleConns(maxIdle)
-	if dbCfg.ConnMaxLifetime > 0 {
-		sqlDB.SetConnMaxLifetime(dbCfg.ConnMaxLifetime)
-	}
-	if dbCfg.ConnMaxIdleTime > 0 {
-		sqlDB.SetConnMaxIdleTime(dbCfg.ConnMaxIdleTime)
-	}
+	sqlDB.SetMaxOpenConns(dbCfg.MaxOpenConns)
+	sqlDB.SetMaxIdleConns(dbCfg.MaxIdleConns)
+	sqlDB.SetConnMaxLifetime(dbCfg.ConnMaxLifetime)
+	sqlDB.SetConnMaxIdleTime(dbCfg.ConnMaxIdleTime)
 	return db, nil
 }
 

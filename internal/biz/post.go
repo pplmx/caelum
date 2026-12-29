@@ -93,6 +93,9 @@ func NewPostUseCase(repo PostRepo, categories CategoryRepo, tags TagRepo) *PostU
 
 // Create creates a post, generating a unique slug from the title.
 func (uc *PostUseCase) Create(ctx context.Context, input PostInput) (*Post, error) {
+	if input.Status == "" {
+		input.Status = PostStatusDraft
+	}
 	post, err := uc.preparePost(ctx, input)
 	if err != nil {
 		return nil, err
@@ -131,9 +134,6 @@ func (uc *PostUseCase) preparePost(ctx context.Context, input PostInput) (*Post,
 	}
 
 	status := input.Status
-	if status == "" {
-		status = PostStatusDraft
-	}
 	if !status.Valid() {
 		return nil, invalidf("invalid post status %q", status)
 	}

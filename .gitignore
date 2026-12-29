@@ -1,6 +1,7 @@
 ### Custom
 .idea
 .vscode
+caelum.db*
 
 ### Go template
 # Binaries for programs and plugins

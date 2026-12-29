@@ -1,4 +1,4 @@
-.PHONY: help init tidy gen proto-tools proto proto-fmt proto-lint proto-check proto-breaking proto-gen fmt vet test lint md-check md-fmt vuln migrate image run build clean
+.PHONY: help init tidy proto-tools proto proto-fmt proto-lint proto-check proto-breaking proto-gen fmt vet test lint md-check md-fmt vuln migrate image run build clean
 .DEFAULT_GOAL := help
 
 APP_NAME=caelum
@@ -19,9 +19,6 @@ init:
 # tidy module dependencies
 tidy:
 	@go mod tidy
-
-# generate protobuf code
-gen: proto-gen
 
 # install protobuf tooling
 proto-tools:

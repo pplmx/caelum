@@ -72,9 +72,6 @@ func (uc *CommentUseCase) CreateComment(ctx context.Context, c *Comment) (*Comme
 	if err := checkWebsite(c.Website); err != nil {
 		return nil, err
 	}
-	if c.ParentID != nil && *c.ParentID == 0 {
-		c.ParentID = nil
-	}
 
 	exists, err := uc.postRepo.PostExists(ctx, c.PostID)
 	if err != nil {

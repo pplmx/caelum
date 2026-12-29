@@ -1,8 +1,5 @@
 -- +goose Up
--- The baseline is idempotent so databases created by the previous GORM
--- AutoMigrate workflow can be adopted in place. Existing tables are preserved;
--- missing query-aligned indexes are added below.
-CREATE TABLE IF NOT EXISTS categories (
+CREATE TABLE categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -11,10 +8,10 @@ CREATE TABLE IF NOT EXISTS categories (
     CONSTRAINT chk_categories_name CHECK (length(trim(name)) > 0),
     CONSTRAINT chk_categories_slug CHECK (length(trim(slug)) > 0)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name ON categories (name);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_slug ON categories (slug);
+CREATE UNIQUE INDEX idx_categories_name ON categories (name);
+CREATE UNIQUE INDEX idx_categories_slug ON categories (slug);
 
-CREATE TABLE IF NOT EXISTS tags (
+CREATE TABLE tags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -23,10 +20,10 @@ CREATE TABLE IF NOT EXISTS tags (
     CONSTRAINT chk_tags_name CHECK (length(trim(name)) > 0),
     CONSTRAINT chk_tags_slug CHECK (length(trim(slug)) > 0)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_name ON tags (name);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_slug ON tags (slug);
+CREATE UNIQUE INDEX idx_tags_name ON tags (name);
+CREATE UNIQUE INDEX idx_tags_slug ON tags (slug);
 
-CREATE TABLE IF NOT EXISTS posts (
+CREATE TABLE posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -42,13 +39,13 @@ CREATE TABLE IF NOT EXISTS posts (
     CONSTRAINT chk_posts_title CHECK (length(trim(title)) > 0),
     CONSTRAINT chk_posts_slug CHECK (length(trim(slug)) > 0)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_slug ON posts (slug);
-CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts (created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_posts_status_created_at ON posts (status, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_posts_author_created_at ON posts (author, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_posts_category_created_at ON posts (category_id, created_at DESC, id DESC);
+CREATE UNIQUE INDEX idx_posts_slug ON posts (slug);
+CREATE INDEX idx_posts_created_at ON posts (created_at DESC, id DESC);
+CREATE INDEX idx_posts_status_created_at ON posts (status, created_at DESC, id DESC);
+CREATE INDEX idx_posts_author_created_at ON posts (author, created_at DESC, id DESC);
+CREATE INDEX idx_posts_category_created_at ON posts (category_id, created_at DESC, id DESC);
 
-CREATE TABLE IF NOT EXISTS post_tags (
+CREATE TABLE post_tags (
     post_id INTEGER NOT NULL,
     tag_id INTEGER NOT NULL,
     PRIMARY KEY (post_id, tag_id),
@@ -57,9 +54,9 @@ CREATE TABLE IF NOT EXISTS post_tags (
     CONSTRAINT fk_post_tags_tag FOREIGN KEY (tag_id)
         REFERENCES tags (id) ON DELETE CASCADE ON UPDATE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_post_tags_tag_id ON post_tags (tag_id);
+CREATE INDEX idx_post_tags_tag_id ON post_tags (tag_id);
 
-CREATE TABLE IF NOT EXISTS comments (
+CREATE TABLE comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -77,8 +74,8 @@ CREATE TABLE IF NOT EXISTS comments (
     CONSTRAINT chk_comments_rating CHECK (rating >= 0 AND rating <= 5),
     CONSTRAINT chk_comments_content CHECK (length(trim(content)) > 0)
 );
-CREATE INDEX IF NOT EXISTS idx_comments_post_created_at ON comments (post_id, created_at ASC, id ASC);
-CREATE INDEX IF NOT EXISTS idx_comments_parent_id ON comments (parent_id);
+CREATE INDEX idx_comments_post_created_at ON comments (post_id, created_at ASC, id ASC);
+CREATE INDEX idx_comments_parent_id ON comments (parent_id);
 
 -- +goose Down
 DROP TABLE IF EXISTS comments;

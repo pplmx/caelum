@@ -43,11 +43,12 @@ func NewHTTPServer(
 		validateProto(),
 	}
 	observation := httpObservationFilter{
-		logger:         logger,
-		metrics:        metricsRegistry,
-		metricsEnabled: metricsEnabled,
-		tracingEnabled: tracingEnabled,
-		readTimeout:    readTimeout,
+		logger:            logger,
+		metrics:           metricsRegistry,
+		metricsEnabled:    metricsEnabled,
+		tracingEnabled:    tracingEnabled,
+		readTimeout:       readTimeout,
+		serverReadTimeout: httpCfg.ReadTimeout,
 	}
 	opts := []khttp.ServerOption{
 		khttp.Filter(
