@@ -44,8 +44,12 @@ observability, and testing strategy.
 ## Configuration
 
 Defaults live in `configs/config.yaml` and can be overridden with a `--config`
-file or `CAELUM_*` environment variables (`.` becomes `_`, for example
-`CAELUM_DB_DSN` or `CAELUM_HTTP_ADDR`). The full reference is in
+file, `CAELUM_*` environment variables (`.` becomes `_`, for example
+`CAELUM_DB_DSN` or `CAELUM_HTTP_ADDR`), or common CLI flags bound through Viper
+(`--http-addr`, `--grpc-addr`, `--log-level`, `--log-format`,
+`--log-add-source`, `--grpc-reflection`, `--metrics-enabled`,
+`--tracing-enabled`). Precedence is CLI flags > environment > config file >
+defaults. The full reference is in
 [docs/architecture.md](docs/architecture.md#configuration).
 
 Supported database drivers are `sqlite` and `postgres`. Logging levels are
@@ -119,8 +123,11 @@ make proto-breaking
 # run the server
 make run
 
-# or run directly with an explicit config file
-go run ./cmd/caelum --config ./configs/config.yaml
+# or run directly with explicit config and flag overrides
+go run ./cmd/caelum --config ./configs/config.yaml --http-addr :9090 --log-level debug
+
+# generate shell completion
+go run ./cmd/caelum completion bash
 
 # apply database schema migrations (for externally managed migrations)
 make migrate

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -13,49 +14,103 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var cfgFile string
+type cliOptions struct {
+	configFile string
+}
 
-var rootCmd = &cobra.Command{
-	Use:          "caelum",
-	Short:        "Caelum blog backend",
-	Long:         `Caelum exposes REST and gRPC APIs for posts, categories, tags, and comments.`,
-	Version:      app.Version,
-	SilenceUsage: true,
-	RunE: func(_ *cobra.Command, _ []string) error {
-		cfg, err := config.Load(cfgFile)
-		if err != nil {
-			return err
-		}
-		logger, err := newLogger(cfg)
-		if err != nil {
-			return err
-		}
+var configFlagBindings = map[string]string{
+	"log.level":       "log-level",
+	"log.format":      "log-format",
+	"log.add_source":  "log-add-source",
+	"http.addr":       "http-addr",
+	"grpc.addr":       "grpc-addr",
+	"grpc.reflection": "grpc-reflection",
+	"metrics.enabled": "metrics-enabled",
+	"tracing.enabled": "tracing-enabled",
+}
 
-		if _, shutdownTracing, err := tracing.New(context.Background(), cfg.Tracing, app.Version); err != nil {
-			return err
-		} else if shutdownTracing != nil {
-			logger.Info("tracing enabled",
-				slog.String("endpoint", cfg.Tracing.Endpoint),
-				slog.Float64("sample_ratio", cfg.Tracing.SampleRatio),
-			)
-			defer func() {
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := shutdownTracing(shutdownCtx); err != nil {
-					logger.ErrorContext(shutdownCtx, "failed to shutdown tracing", slog.Any("error", err))
-				}
-			}()
-		}
+func newRootCmd() *cobra.Command {
+	opts := &cliOptions{}
+	defaults := config.Default()
+	cmd := &cobra.Command{
+		Use:          "caelum",
+		Short:        "Caelum blog backend",
+		Long:         `Caelum exposes REST and gRPC APIs for posts, categories, tags, and comments.`,
+		Version:      app.Version,
+		SilenceUsage: true,
+		Args:         cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := loadConfig(cmd, opts.configFile)
+			if err != nil {
+				return err
+			}
+			logger, err := newLogger(cfg)
+			if err != nil {
+				return err
+			}
 
-		application, cleanup, err := initApp(logger, cfg)
-		if err != nil {
-			return err
+			if _, shutdownTracing, err := tracing.New(context.Background(), cfg.Tracing, app.Version); err != nil {
+				return err
+			} else if shutdownTracing != nil {
+				logger.Info("tracing enabled",
+					slog.String("endpoint", cfg.Tracing.Endpoint),
+					slog.Float64("sample_ratio", cfg.Tracing.SampleRatio),
+				)
+				defer func() {
+					shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if err := shutdownTracing(shutdownCtx); err != nil {
+						logger.ErrorContext(shutdownCtx, "failed to shutdown tracing", slog.Any("error", err))
+					}
+				}()
+			}
+
+			application, cleanup, err := initApp(logger, cfg)
+			if err != nil {
+				return err
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			return application.Run()
+		},
+	}
+
+	persistentFlags := cmd.PersistentFlags()
+	persistentFlags.StringVarP(
+		&opts.configFile,
+		"config",
+		"c",
+		"",
+		"path to configuration file (default search: ./configs, $HOME/.config/caelum, .)",
+	)
+	persistentFlags.String("log-level", defaults.Log.Level, "log level: debug, info, warn, or error")
+	persistentFlags.String("log-format", defaults.Log.Format, "log format: text or json")
+	persistentFlags.Bool("log-add-source", defaults.Log.AddSource, "include source file and line in logs")
+
+	flags := cmd.Flags()
+	flags.String("http-addr", defaults.HTTP.Addr, "HTTP listen address")
+	flags.String("grpc-addr", defaults.GRPC.Addr, "gRPC listen address")
+	flags.Bool("grpc-reflection", defaults.GRPC.Reflection, "enable gRPC reflection")
+	flags.Bool("metrics-enabled", defaults.Metrics.Enabled, "expose Prometheus metrics at /metrics")
+	flags.Bool("tracing-enabled", defaults.Tracing.Enabled, "enable OpenTelemetry tracing")
+
+	cmd.AddCommand(newMigrateCmd(opts))
+	return cmd
+}
+
+func loadConfig(cmd *cobra.Command, path string) (*config.Config, error) {
+	v := config.NewViper()
+	for key, flagName := range configFlagBindings {
+		flag := cmd.Flag(flagName)
+		if flag == nil {
+			continue
 		}
-		if cleanup != nil {
-			defer cleanup()
+		if err := v.BindPFlag(key, flag); err != nil {
+			return nil, fmt.Errorf("bind --%s: %w", flagName, err)
 		}
-		return application.Run()
-	},
+	}
+	return config.LoadWithViper(v, path)
 }
 
 func newLogger(cfg *config.Config) (*slog.Logger, error) {
@@ -73,17 +128,7 @@ func newLogger(cfg *config.Config) (*slog.Logger, error) {
 
 // Execute runs the root command and exits non-zero on failure.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
-}
-
-func init() {
-	rootCmd.PersistentFlags().StringVarP(
-		&cfgFile,
-		"config",
-		"c",
-		"",
-		"path to configuration file (default search: ./configs, $HOME/.config/caelum, .)",
-	)
 }

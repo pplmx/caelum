@@ -30,7 +30,7 @@ flowchart TB
 
 ```text
 api/caelum/v1/          Protobuf sources and generated Go HTTP/gRPC bindings
-cmd/caelum/          CLI entry point, logging/tracing setup, and composition root
+cmd/caelum/          CLI commands, Cobra/Viper flags, logging/tracing setup, and composition root
 configs/              Default runtime configuration
 docs/                 Architecture and design documentation
 internal/app/         Kratos application lifecycle and version metadata
@@ -194,10 +194,19 @@ and never include internal error causes.
 
 ## Configuration
 
-`internal/config` loads configuration from CLI `--config`, the default paths
-`./configs`, `$HOME/.config/caelum`, and `.`, then applies `CAELUM_*`
-environment overrides. `config.Default()` returns the complete documented
-defaults; `WithDefaults()` fills unset unambiguous fields while preserving
+`internal/config` exposes `NewViper`/`LoadWithViper` so Cobra commands can bind
+flags to Viper and retain its standard precedence: CLI flags > `CAELUM_*`
+environment variables > config file > defaults. It loads configuration from an
+explicit `--config` file or the default search paths `./configs`,
+`$HOME/.config/caelum`, and `.`. Common runtime flags (`--http-addr`,
+`--grpc-addr`, `--grpc-reflection`, `--log-level`, `--log-format`,
+`--log-add-source`, `--metrics-enabled`, `--tracing-enabled`) are available on
+the root command, while persistent logging and config flags are inherited by
+`migrate`; Cobra also provides standard help, version, argument validation, and
+shell completion commands. Runtime config hot-reload/watch is intentionally not
+enabled because changing listeners, pools, or exporters requires a restart.
+`config.Default()` returns the complete documented defaults; `WithDefaults()`
+fills unset unambiguous fields while preserving
 explicit boolean/ratio zero values. Defaults are documented in
 `configs/config.yaml`:
 
@@ -354,8 +363,9 @@ gRPC behavior.
 
 - `internal/biz`, `internal/config`, `internal/data`, `internal/logging`,
   `internal/reqctx`, `internal/server`, `internal/service`, and `internal/tracing`
-  contain focused unit tests: slug fuzz seeds, config defaults/validation and
-  duration parsing, SQL redaction, SQLite pragma/migration tests, legacy
+  contain focused unit tests: slug fuzz seeds, config defaults/validation,
+  Cobra/Viper flag precedence, duration parsing, SQL redaction, SQLite
+  pragma/migration tests, legacy
   AutoMigrate migration adoption, comment thread pagination/deep deletion,
   sanitized logging/recovery/tracing, codec fallback, and error mapping.
 - `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,

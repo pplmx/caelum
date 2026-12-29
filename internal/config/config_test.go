@@ -317,6 +317,35 @@ func TestDurationEnvRequiresUnit(t *testing.T) {
 	}
 }
 
+func TestLoadDSNFromEnvironmentOnly(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CAELUM_DB_DSN", "env.sqlite")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DB.DSN != "env.sqlite" {
+		t.Fatalf("db.dsn = %q, want env.sqlite", cfg.DB.DSN)
+	}
+}
+
+func TestLoadPostgresFromEnvironment(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CAELUM_DB_DRIVER", "postgres")
+	t.Setenv("CAELUM_DB_DSN", "postgres://localhost/caelum")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DB.Driver != "postgres" || cfg.DB.DSN != "postgres://localhost/caelum" {
+		t.Fatalf("db = %+v, want postgres with environment DSN", cfg.DB)
+	}
+}
+
 func TestRepositoryConfigMatchesDefaults(t *testing.T) {
 	cfg, err := Load("../../configs/config.yaml")
 	if err != nil {

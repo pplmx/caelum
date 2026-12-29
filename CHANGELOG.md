@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove dead GORM schema tags and keep schema ownership in SQL migrations
 - add Markdown CI checks and document unitless duration rejection, pool
   clamping, and PostgreSQL DSN requirements
+- bind common Cobra flags through Viper with flag > env > file > default
+  precedence, expose `NewViper`/`LoadWithViper`, validate positional arguments,
+  and document shell completion support
 
 ### Fixed
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -199,16 +198,33 @@ func Default() Config {
 	return cfg
 }
 
-// Load reads configuration from an explicit file, the default search paths,
-// and CAELUM_* environment variables. Missing default files are ignored.
-func Load(path string) (*Config, error) {
+// NewViper returns a Viper instance configured with Caelum defaults and
+// CAELUM_* environment variables. Callers may bind Cobra flags before passing
+// it to LoadWithViper.
+func NewViper() *viper.Viper {
 	v := viper.New()
 	setDefaults(v)
 
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
+	v.MustBindEnv("db.dsn")
+	return v
+}
 
+// Load reads configuration from an explicit file, the default search paths,
+// and CAELUM_* environment variables. Missing default files are ignored.
+func Load(path string) (*Config, error) {
+	return LoadWithViper(NewViper(), path)
+}
+
+// LoadWithViper reads configuration using a caller-prepared Viper instance.
+// Precedence follows Viper's standard order: explicit flag bindings, environment
+// variables, config files, and defaults.
+func LoadWithViper(v *viper.Viper, path string) (*Config, error) {
+	if v == nil {
+		v = NewViper()
+	}
 	if path != "" {
 		v.SetConfigFile(path)
 	} else {
@@ -229,9 +245,6 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := v.UnmarshalExact(&cfg, viper.DecodeHook(durationDecodeHook)); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
-	}
-	if !dsnWasConfigured(v) && strings.EqualFold(strings.TrimSpace(cfg.DB.Driver), "postgres") {
-		cfg.DB.DSN = ""
 	}
 	normalize(&cfg)
 	if err := validate(&cfg); err != nil {
@@ -265,7 +278,6 @@ func durationDecodeHook(_ reflect.Type, to reflect.Type, data any) (any, error) 
 func setDefaults(v *viper.Viper) {
 	d := Default()
 	v.SetDefault("db.driver", d.DB.Driver)
-	v.SetDefault("db.dsn", d.DB.DSN)
 	v.SetDefault("db.auto_migrate", d.DB.AutoMigrate)
 	v.SetDefault("db.max_open_conns", d.DB.MaxOpenConns)
 	v.SetDefault("db.max_idle_conns", d.DB.MaxIdleConns)
@@ -295,16 +307,6 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("tracing.endpoint", d.Tracing.Endpoint)
 	v.SetDefault("tracing.insecure", d.Tracing.Insecure)
 	v.SetDefault("tracing.sample_ratio", d.Tracing.SampleRatio)
-}
-
-func dsnWasConfigured(v *viper.Viper) bool {
-	if v.InConfig("db.dsn") {
-		return true
-	}
-	if raw, ok := os.LookupEnv(envPrefix + "_DB_DSN"); ok && strings.TrimSpace(raw) != "" {
-		return true
-	}
-	return false
 }
 
 func normalize(cfg *Config) {
