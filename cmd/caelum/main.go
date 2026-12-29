@@ -1,6 +1,15 @@
 // Command caelum runs the blog HTTP and gRPC servers.
 package main
 
+import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
 func main() {
-	Execute()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ExecuteContext(ctx)
 }

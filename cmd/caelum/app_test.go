@@ -22,7 +22,7 @@ func TestInitAppWiresDependencies(t *testing.T) {
 	cfg.GRPC.Addr = ":0"
 	cfg.Metrics.Enabled = false
 
-	application, cleanup, err := initApp(slog.New(slog.DiscardHandler), &cfg)
+	application, cleanup, err := initApp(t.Context(), slog.New(slog.DiscardHandler), &cfg)
 	if err != nil {
 		t.Fatalf("initApp() error = %v", err)
 	}

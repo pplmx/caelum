@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - bind common Cobra flags through Viper with flag > env > file > default
   precedence, expose `NewViper`/`LoadWithViper`, validate positional arguments,
   and document shell completion support
+- add `config validate` (text/JSON), `migrate status` (text/JSON and `--check`),
+  and `migrate --dry-run`, plus signal-aware CLI cancellation and context-aware
+  database startup/migration operations
 
 ### Fixed
 

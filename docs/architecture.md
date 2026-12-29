@@ -201,10 +201,13 @@ explicit `--config` file or the default search paths `./configs`,
 `$HOME/.config/caelum`, and `.`. Common runtime flags (`--http-addr`,
 `--grpc-addr`, `--grpc-reflection`, `--log-level`, `--log-format`,
 `--log-add-source`, `--metrics-enabled`, `--tracing-enabled`) are available on
-the root command, while persistent logging and config flags are inherited by
-`migrate`; Cobra also provides standard help, version, argument validation, and
-shell completion commands. Runtime config hot-reload/watch is intentionally not
-enabled because changing listeners, pools, or exporters requires a restart.
+the root command and on `config validate`; persistent logging and config flags
+are inherited by `config`, `migrate`, and `migrate status`. Cobra provides
+standard help, version, argument validation, and shell completion commands.
+`caelum config validate [--json]` validates the effective merged configuration
+without printing credentials or opening a database connection. Runtime config
+hot-reload/watch is intentionally not enabled because changing listeners,
+pools, or exporters requires a restart.
 `config.Default()` returns the complete documented defaults; `WithDefaults()`
 fills unset unambiguous fields while preserving
 explicit boolean/ratio zero values. Defaults are documented in
@@ -365,16 +368,19 @@ gRPC behavior.
   `internal/reqctx`, `internal/server`, `internal/service`, and `internal/tracing`
   contain focused unit tests: slug fuzz seeds, config defaults/validation,
   Cobra/Viper flag precedence, duration parsing, SQL redaction, SQLite
-  pragma/migration tests, legacy
-  AutoMigrate migration adoption, comment thread pagination/deep deletion,
-  sanitized logging/recovery/tracing, codec fallback, and error mapping.
+  pragma/migration tests, legacy AutoMigrate migration adoption, comment
+  thread pagination/deep deletion, sanitized logging/recovery/tracing, codec
+  fallback, and error mapping.
 - `test/` contains end-to-end HTTP and gRPC tests against SQLite by default,
   covering success, validation, not-found, conflict, pagination, cascading
   deletes, comment privacy/depth/thread pagination, tag limits, codec behavior,
   request IDs on pre-middleware paths, security headers, body limits (declared
   and chunked), routing errors, strict-slash behavior, health/readiness
   (including gRPC health), Prometheus metrics (including bind/routing errors),
-  protojson, and gRPC conflict/admin-protection behavior. Setting
+  protojson, and gRPC conflict/admin-protection behavior. CLI tests cover
+  Cobra/Viper flag precedence, config validation including secret redaction,
+  migration status JSON/check modes, dry-run behavior, and context-aware
+  database startup cancellation. Setting
   `CAELUM_TEST_POSTGRES_DSN` runs the same suite against PostgreSQL with an
   isolated schema per test, including a concurrent migration test.
 - `make test` runs with `-race -shuffle=on`; CI also runs `go vet`, gofmt,
@@ -409,9 +415,14 @@ tracing in deferred cleanup.
 A dedicated `caelum migrate` subcommand loads the same configuration, applies
 all pending versioned migrations, logs completion, and closes the database
 connection. Use it as a pre-deploy job when `db.auto_migrate=false` is set on
-application pods. Protect `/metrics` at the ingress or service mesh if metrics
-should not be publicly reachable. The Kratos Channelz admin service is blocked
-with a gRPC middleware; reflection remains controlled by `grpc.reflection`.
+application pods. `caelum migrate status [--json] [--check]` reports applied and
+pending embedded migrations, with `--check` exiting non-zero when pending work
+exists; `caelum migrate --dry-run` previews pending migrations without applying
+them. CLI execution uses a signal-aware context (`SIGINT`/`SIGTERM`) so pings and
+migration operations can be canceled cleanly. Protect `/metrics` at the ingress
+or service mesh if metrics should not be publicly reachable. The Kratos
+Channelz admin service is blocked with a gRPC middleware; reflection remains
+controlled by `grpc.reflection`.
 SQLite readiness probes share the single connection pool and can be delayed
 under long-running queries; use PostgreSQL for multi-instance deployments.
 

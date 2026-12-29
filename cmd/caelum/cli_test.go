@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,6 +59,103 @@ metrics:
 	}
 	if cfg.Log.Format != "json" {
 		t.Fatalf("log.format = %q, want json (file > default)", cfg.Log.Format)
+	}
+}
+
+func runRootCommand(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := newRootCmd()
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return output.String(), err
+}
+
+func TestConfigValidateCommand(t *testing.T) {
+	path := writeTestConfig(t, `
+db:
+  driver: postgres
+  dsn: postgres://alice:topsecret@localhost:5432/caelum?sslmode=disable
+log:
+  level: warn
+`)
+	output, err := runRootCommand(
+		t,
+		"config", "validate",
+		"--config", path,
+		"--http-addr", ":9090",
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("config validate error = %v", err)
+	}
+	if strings.Contains(output, "topsecret") || strings.Contains(output, "postgres://") {
+		t.Fatalf("config validate leaked DSN: %s", output)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal([]byte(output), &summary); err != nil {
+		t.Fatalf("config validate JSON error = %v, output = %q", err, output)
+	}
+	if summary["valid"] != true || summary["db_driver"] != "postgres" || summary["http_addr"] != ":9090" {
+		t.Fatalf("unexpected config summary: %v", summary)
+	}
+}
+
+func TestMigrateStatusAndDryRun(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "status.db")
+	path := writeTestConfig(t, "db:\n  driver: sqlite\n  dsn: "+dbPath+"\n  auto_migrate: false\n")
+
+	output, err := runRootCommand(t, "migrate", "status", "--config", path, "--json")
+	if err != nil {
+		t.Fatalf("migrate status error = %v, output = %q", err, output)
+	}
+	var status struct {
+		Applied int `json:"applied"`
+		Pending int `json:"pending"`
+	}
+	if err := json.Unmarshal([]byte(output), &status); err != nil {
+		t.Fatalf("migrate status JSON error = %v, output = %q", err, output)
+	}
+	if status.Applied != 0 || status.Pending != 2 {
+		t.Fatalf("initial migration status = %+v, want applied=0 pending=2", status)
+	}
+
+	if _, err := runRootCommand(t, "migrate", "status", "--config", path, "--check"); err == nil {
+		t.Fatal("migrate status --check should fail while migrations are pending")
+	}
+
+	output, err = runRootCommand(t, "migrate", "--dry-run", "--config", path)
+	if err != nil {
+		t.Fatalf("migrate --dry-run error = %v, output = %q", err, output)
+	}
+	if !strings.Contains(output, "dry_run:") || !strings.Contains(output, "pending") {
+		t.Fatalf("dry-run output missing summary: %s", output)
+	}
+	output, err = runRootCommand(t, "migrate", "status", "--config", path, "--json")
+	if err != nil {
+		t.Fatalf("migrate status after dry-run error = %v, output = %q", err, output)
+	}
+	if err := json.Unmarshal([]byte(output), &status); err != nil {
+		t.Fatalf("decode status after dry-run: %v", err)
+	}
+	if status.Pending != 2 {
+		t.Fatalf("dry-run modified migrations: %+v", status)
+	}
+
+	if output, err := runRootCommand(t, "migrate", "--config", path); err != nil {
+		t.Fatalf("migrate apply error = %v, output = %q", err, output)
+	}
+	output, err = runRootCommand(t, "migrate", "status", "--config", path, "--json", "--check")
+	if err != nil {
+		t.Fatalf("migrate status --check after apply error = %v, output = %q", err, output)
+	}
+	if err := json.Unmarshal([]byte(output), &status); err != nil {
+		t.Fatalf("decode applied status: %v", err)
+	}
+	if status.Applied != 2 || status.Pending != 0 {
+		t.Fatalf("applied migration status = %+v, want applied=2 pending=0", status)
 	}
 }
 

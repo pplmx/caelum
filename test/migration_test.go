@@ -10,6 +10,34 @@ import (
 	"github.com/pplmx/caelum/internal/data"
 )
 
+func TestPostgresMigrationStatus(t *testing.T) {
+	t.Parallel()
+	dsn := strings.TrimSpace(os.Getenv(postgresTestDSNEnv))
+	if dsn == "" {
+		t.Skipf("%s is not set", postgresTestDSNEnv)
+	}
+	cfg := newPostgresTestConfig(t, dsn)
+	logger := slog.New(slog.DiscardHandler)
+	db, cleanup, err := data.NewDBConn(cfg, logger)
+	if err != nil {
+		t.Fatalf("NewDBConn() error = %v", err)
+	}
+	t.Cleanup(cleanup)
+
+	statuses, err := data.MigrationStatuses(t.Context(), db, "postgres")
+	if err != nil {
+		t.Fatalf("MigrationStatuses() error = %v", err)
+	}
+	if len(statuses) != 2 {
+		t.Fatalf("status count = %d, want 2", len(statuses))
+	}
+	for _, status := range statuses {
+		if status.State != "applied" || status.AppliedAt.IsZero() {
+			t.Fatalf("migration %d = %+v, want applied with timestamp", status.Version, status)
+		}
+	}
+}
+
 func TestConcurrentPostgresMigrations(t *testing.T) {
 	t.Parallel()
 	dsn := strings.TrimSpace(os.Getenv(postgresTestDSNEnv))

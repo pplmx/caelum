@@ -1,6 +1,8 @@
 package data
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -97,6 +99,52 @@ func TestMigrateSQLiteIdempotent(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("table %s exists = %d, want 1", table, count)
 		}
+	}
+}
+
+func TestMigrationStatusesAndCanceledContext(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	dsn := filepath.Join(t.TempDir(), "status.db")
+	cfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         dsn,
+		AutoMigrate: false,
+	}}
+	db, cleanup, err := NewDBConn(cfg, logger)
+	if err != nil {
+		t.Fatalf("NewDBConn() error = %v", err)
+	}
+	t.Cleanup(cleanup)
+
+	statuses, err := MigrationStatuses(t.Context(), db, "sqlite")
+	if err != nil {
+		t.Fatalf("MigrationStatuses() error = %v", err)
+	}
+	if len(statuses) != 2 {
+		t.Fatalf("pending status count = %d, want 2", len(statuses))
+	}
+	for _, status := range statuses {
+		if status.State != "pending" {
+			t.Fatalf("migration %d state = %q, want pending", status.Version, status.State)
+		}
+	}
+	if applied, err := migrate(t.Context(), db, "sqlite"); err != nil || applied != 2 {
+		t.Fatalf("migrate() = %d, %v; want 2, nil", applied, err)
+	}
+	statuses, err = MigrationStatuses(t.Context(), db, "sqlite")
+	if err != nil {
+		t.Fatalf("MigrationStatuses() after migrate error = %v", err)
+	}
+	for _, status := range statuses {
+		if status.State != "applied" || status.AppliedAt.IsZero() {
+			t.Fatalf("migration %d = %+v, want applied with timestamp", status.Version, status)
+		}
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := NewDBConnContext(canceled, cfg, logger); !errors.Is(err, context.Canceled) {
+		t.Fatalf("NewDBConnContext(canceled) error = %v, want context.Canceled", err)
 	}
 }
 

@@ -49,7 +49,7 @@ func newRootCmd() *cobra.Command {
 				return err
 			}
 
-			if _, shutdownTracing, err := tracing.New(context.Background(), cfg.Tracing, app.Version); err != nil {
+			if _, shutdownTracing, err := tracing.New(cmd.Context(), cfg.Tracing, app.Version); err != nil {
 				return err
 			} else if shutdownTracing != nil {
 				logger.Info("tracing enabled",
@@ -57,7 +57,10 @@ func newRootCmd() *cobra.Command {
 					slog.Float64("sample_ratio", cfg.Tracing.SampleRatio),
 				)
 				defer func() {
-					shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					shutdownCtx, cancel := context.WithTimeout(
+						context.WithoutCancel(cmd.Context()),
+						5*time.Second,
+					)
 					defer cancel()
 					if err := shutdownTracing(shutdownCtx); err != nil {
 						logger.ErrorContext(shutdownCtx, "failed to shutdown tracing", slog.Any("error", err))
@@ -65,7 +68,7 @@ func newRootCmd() *cobra.Command {
 				}()
 			}
 
-			application, cleanup, err := initApp(logger, cfg)
+			application, cleanup, err := initApp(cmd.Context(), logger, cfg)
 			if err != nil {
 				return err
 			}
@@ -88,15 +91,18 @@ func newRootCmd() *cobra.Command {
 	persistentFlags.String("log-format", defaults.Log.Format, "log format: text or json")
 	persistentFlags.Bool("log-add-source", defaults.Log.AddSource, "include source file and line in logs")
 
+	addServerFlags(cmd, defaults)
+	cmd.AddCommand(newConfigCmd(opts), newMigrateCmd(opts))
+	return cmd
+}
+
+func addServerFlags(cmd *cobra.Command, defaults config.Config) {
 	flags := cmd.Flags()
 	flags.String("http-addr", defaults.HTTP.Addr, "HTTP listen address")
 	flags.String("grpc-addr", defaults.GRPC.Addr, "gRPC listen address")
 	flags.Bool("grpc-reflection", defaults.GRPC.Reflection, "enable gRPC reflection")
 	flags.Bool("metrics-enabled", defaults.Metrics.Enabled, "expose Prometheus metrics at /metrics")
 	flags.Bool("tracing-enabled", defaults.Tracing.Enabled, "enable OpenTelemetry tracing")
-
-	cmd.AddCommand(newMigrateCmd(opts))
-	return cmd
 }
 
 func loadConfig(cmd *cobra.Command, path string) (*config.Config, error) {
@@ -128,7 +134,14 @@ func newLogger(cfg *config.Config) (*slog.Logger, error) {
 
 // Execute runs the root command and exits non-zero on failure.
 func Execute() {
-	if err := newRootCmd().Execute(); err != nil {
+	ExecuteContext(context.Background())
+}
+
+// ExecuteContext runs the root command with ctx and exits non-zero on failure.
+func ExecuteContext(ctx context.Context) {
+	//nolint:contextcheck // Cobra exposes ctx to RunE through cmd.Context(), which contextcheck cannot trace.
+	cmd := newRootCmd()
+	if err := cmd.ExecuteContext(ctx); err != nil {
 		os.Exit(1)
 	}
 }

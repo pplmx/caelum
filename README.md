@@ -126,6 +126,15 @@ make run
 # or run directly with explicit config and flag overrides
 go run ./cmd/caelum --config ./configs/config.yaml --http-addr :9090 --log-level debug
 
+# validate the effective configuration without exposing secrets
+go run ./cmd/caelum config validate
+go run ./cmd/caelum config validate --json --log-level debug
+
+# inspect migration status, gate deployments, or preview pending migrations
+go run ./cmd/caelum migrate status
+go run ./cmd/caelum migrate status --json --check
+go run ./cmd/caelum migrate --dry-run
+
 # generate shell completion
 go run ./cmd/caelum completion bash
 

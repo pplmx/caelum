@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/go-kratos/kratos/v3"
@@ -11,16 +12,25 @@ import (
 	"github.com/pplmx/caelum/internal/metrics"
 	"github.com/pplmx/caelum/internal/server"
 	"github.com/pplmx/caelum/internal/service"
+	"gorm.io/gorm"
 )
 
 // initApp constructs the dependency graph explicitly and returns the Kratos
 // application together with the database cleanup callback.
-func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), error) {
-	db, cleanup, err := data.NewDBConn(cfg, logger)
+func initApp(
+	ctx context.Context,
+	logger *slog.Logger,
+	cfg *config.Config,
+) (*kratos.App, func(), error) {
+	db, cleanup, err := data.NewDBConnContext(ctx, cfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
+	//nolint:contextcheck // Kratos generated HTTP handlers propagate request contexts; linter cannot trace generated code.
+	return buildApp(db, logger, cfg), cleanup, nil
+}
 
+func buildApp(db *gorm.DB, logger *slog.Logger, cfg *config.Config) *kratos.App {
 	checker := data.NewDBChecker(db)
 	registry := metrics.New()
 
@@ -59,5 +69,5 @@ func initApp(logger *slog.Logger, cfg *config.Config) (*kratos.App, func(), erro
 		postService,
 		tagService,
 	)
-	return app.New(logger, httpServer, grpcServer), cleanup, nil
+	return app.New(logger, httpServer, grpcServer)
 }

@@ -23,11 +23,24 @@ const (
 // applies pending versioned migrations, and returns a cleanup function that
 // closes the connection pool.
 func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error) {
+	return NewDBConnContext(context.Background(), cfg, logger)
+}
+
+// NewDBConnContext is NewDBConn with a caller-provided context. Cancellation
+// interrupts database ping and startup migrations.
+func NewDBConnContext(
+	ctx context.Context,
+	cfg *config.Config,
+	logger *slog.Logger,
+) (*gorm.DB, func(), error) {
 	if cfg == nil {
 		return nil, nil, errors.New("database config is required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("validate config: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	dbCfg := cfg.DB.WithDefaults()
@@ -40,7 +53,7 @@ func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error
 		closeDB(db)
 	}
 
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), startupPingTimeout)
+	pingCtx, cancelPing := context.WithTimeout(ctx, startupPingTimeout)
 	err = pingDB(pingCtx, db)
 	cancelPing()
 	if err != nil {
@@ -49,7 +62,7 @@ func NewDBConn(cfg *config.Config, logger *slog.Logger) (*gorm.DB, func(), error
 	}
 
 	if dbCfg.AutoMigrate {
-		migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), migrationTimeout)
+		migrateCtx, cancelMigrate := context.WithTimeout(ctx, migrationTimeout)
 		applied, migrateErr := migrate(migrateCtx, db, driver)
 		cancelMigrate()
 		if migrateErr != nil {
