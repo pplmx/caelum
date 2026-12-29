@@ -84,6 +84,9 @@ func (r *postRepository) GetPostBySlug(ctx context.Context, slug string) (*biz.P
 }
 
 func (r *postRepository) ListPosts(ctx context.Context, opts *biz.ListOptions) ([]*biz.Post, uint32, error) {
+	if opts == nil {
+		opts = &biz.ListOptions{}
+	}
 	query := r.db.WithContext(ctx).Model(&model.Post{})
 	if opts.Author != "" {
 		query = query.Where("author = ?", opts.Author)

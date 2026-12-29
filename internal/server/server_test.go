@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/transport"
@@ -49,17 +49,18 @@ func TestRecoveryDropsRequestPayload(t *testing.T) {
 		Body string
 	}
 	handler := mw(func(_ context.Context, _ any) (any, error) {
-		panic("boom")
+		panic(errors.New("boom private-panic-value"))
 	})
 	_, err := handler(t.Context(), &payload{Body: "private comment body"})
 	if code := kerrors.Code(err); code != http.StatusInternalServerError {
 		t.Fatalf("recovery code = %d, want 500", code)
 	}
 	output := buf.String()
-	if strings.Contains(output, "private comment body") {
-		t.Fatalf("recovery log leaked request payload: %q", output)
+	if strings.Contains(output, "private comment body") || strings.Contains(output, "private-panic-value") {
+		t.Fatalf("recovery log leaked private content: %q", output)
 	}
-	if !strings.Contains(output, "panic recovered") || !strings.Contains(output, "stack=") {
+	if !strings.Contains(output, "panic recovered") || !strings.Contains(output, "panic_type=") ||
+		!strings.Contains(output, "stack=") {
 		t.Fatalf("recovery log missing panic details: %q", output)
 	}
 }
@@ -248,6 +249,21 @@ func TestSelectHTTPCodecQValues(t *testing.T) {
 			accept:          []string{"application/json, application/protojson"},
 			wantContentType: "application/json",
 		},
+		{
+			name:            "specificity wins equal q",
+			accept:          []string{"application/*;q=0.9, application/protojson;q=0.9"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "malformed q is ignored",
+			accept:          []string{"application/protojson;q=0.9, application/json;q=NaN"},
+			wantContentType: "application/protojson",
+		},
+		{
+			name:            "out of range q is ignored",
+			accept:          []string{"application/protojson;q=1.5"},
+			wantContentType: "application/json",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -287,32 +303,18 @@ func TestObservationSpanErrorForDirect5xx(t *testing.T) {
 	}
 }
 
-type deadlineResponseWriter struct {
-	header   http.Header
-	deadline time.Time
-}
-
-func (w *deadlineResponseWriter) Header() http.Header            { return w.header }
-func (w *deadlineResponseWriter) Write(data []byte) (int, error) { return len(data), nil }
-func (w *deadlineResponseWriter) WriteHeader(int)                {}
-func (w *deadlineResponseWriter) SetReadDeadline(t time.Time) error {
-	w.deadline = t
-	return nil
-}
-
-func TestBeginBodyReadRestoresServerReadDeadline(t *testing.T) {
-	writer := &deadlineResponseWriter{header: make(http.Header)}
-	state := &httpRequestState{
-		start:             time.Now(),
-		readTimeout:       5 * time.Second,
-		serverReadTimeout: 15 * time.Second,
-		writer:            writer,
-	}
-	finish := state.beginBodyRead()
-	finish()
-	if want := state.start.Add(15 * time.Second); !writer.deadline.Equal(want) {
-		t.Fatalf("restored deadline = %v, want %v", writer.deadline, want)
-	}
+func TestRequestBodyLimitWithoutObservationState(t *testing.T) {
+	handler := requestBodyLimit(4)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		if err == nil {
+			t.Fatal("expected body limit error")
+		}
+		if _, ok := errors.AsType[*http.MaxBytesError](err); !ok {
+			t.Fatalf("error = %T %v, want *http.MaxBytesError", err, err)
+		}
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("123456"))
+	handler.ServeHTTP(httptest.NewRecorder(), req)
 }
 
 type responseWriterUnwrapper struct {

@@ -46,10 +46,16 @@ func requestBodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 				errorEncoder(w, r, payloadTooLargeError())
 				return
 			}
-
+			if r.Body == nil {
+				r.Body = http.NoBody
+			}
+			state := requestStateFromContext(r.Context())
+			if state == nil {
+				state = &httpRequestState{}
+			}
 			r.Body = &boundedBody{
 				ReadCloser: http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes),
-				state:      requestStateFromContext(r.Context()),
+				state:      state,
 			}
 			next.ServeHTTP(w, r)
 		})

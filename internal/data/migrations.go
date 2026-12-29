@@ -4,11 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/glebarez/sqlite"
+	"github.com/pplmx/caelum/internal/config"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 	"gorm.io/gorm"
@@ -70,6 +78,21 @@ func migrationProvider(
 	return provider, nil
 }
 
+func migrationSources(driver string) ([]*goose.Source, error) {
+	// NewProvider rejects a nil *sql.DB even though ListSources never touches
+	// the connection. Use an unopened in-memory placeholder handle.
+	placeholder, err := sql.Open(sqlite.DriverName, ":memory:")
+	if err != nil {
+		return nil, fmt.Errorf("create migration source placeholder: %w", err)
+	}
+	defer func() { _ = placeholder.Close() }()
+	provider, err := migrationProvider(driver, placeholder, false)
+	if err != nil {
+		return nil, err
+	}
+	return provider.ListSources(), nil
+}
+
 // migrate applies all pending versioned schema migrations and returns how many
 // migrations were applied. It is safe to call repeatedly.
 func migrate(ctx context.Context, db *gorm.DB, driver string) (int, error) {
@@ -81,6 +104,19 @@ func migrate(ctx context.Context, db *gorm.DB, driver string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	exists, err := versionTableExists(ctx, sqlDB, driver)
+	if err != nil {
+		return 0, fmt.Errorf("check migration version table: %w", err)
+	}
+	if exists {
+		applied, err := appliedMigrationStates(ctx, sqlDB)
+		if err != nil {
+			return 0, err
+		}
+		if err := rejectUnknownMigrations(provider.ListSources(), applied); err != nil {
+			return 0, err
+		}
+	}
 	results, err := provider.Up(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("apply migrations: %w", err)
@@ -89,8 +125,7 @@ func migrate(ctx context.Context, db *gorm.DB, driver string) (int, error) {
 }
 
 // MigrationStatuses returns the state of every embedded migration for driver.
-// It uses a provider without a session locker so status checks never block on
-// an in-progress migration and never create a version table.
+// It reads the version table directly and never creates or modifies schema.
 func MigrationStatuses(
 	ctx context.Context,
 	db *gorm.DB,
@@ -100,17 +135,95 @@ func MigrationStatuses(
 	if err != nil {
 		return nil, fmt.Errorf("get sql database: %w", err)
 	}
-	normalizedDriver := normalizeDriver(driver)
-	provider, err := migrationProvider(normalizedDriver, sqlDB, false)
+	return migrationStatusesFromSQLDB(ctx, sqlDB, driver)
+}
+
+// ReadOnlyMigrationStatuses returns migration status without writing to the
+// database filesystem. Missing SQLite files and in-memory SQLite databases
+// report all embedded migrations as pending; existing SQLite files are opened
+// in read-only mode.
+func ReadOnlyMigrationStatuses(
+	ctx context.Context,
+	cfg *config.Config,
+	logger *slog.Logger,
+) ([]MigrationStatus, error) {
+	if cfg == nil {
+		return nil, errors.New("database config is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
+	dbCfg := cfg.DB.WithDefaults()
+	driver := normalizeDriver(dbCfg.Driver)
+	if driver == "sqlite" {
+		if isSQLiteMemory(dbCfg.DSN) {
+			return PendingMigrationStatuses(driver)
+		}
+		path, readOnlyDSN, err := sqliteReadOnlyTarget(dbCfg.DSN)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			return PendingMigrationStatuses(driver)
+		} else if err != nil {
+			return nil, fmt.Errorf("stat sqlite database: %w", err)
+		}
+		sqlDB, err := sql.Open(sqlite.DriverName, readOnlyDSN)
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite read-only: %w", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		defer func() { _ = sqlDB.Close() }()
+		if err := sqlDB.PingContext(ctx); err != nil {
+			return nil, fmt.Errorf("ping sqlite read-only: %w", err)
+		}
+		return migrationStatusesFromSQLDB(ctx, sqlDB, driver)
+	}
+
+	cfgCopy := *cfg
+	cfgCopy.DB.AutoMigrate = false
+	db, cleanup, err := NewDBConnContext(ctx, &cfgCopy, logger)
 	if err != nil {
 		return nil, err
 	}
-	exists, err := versionTableExists(ctx, sqlDB, normalizedDriver)
+	defer cleanup()
+	return MigrationStatuses(ctx, db, driver)
+}
+
+// PendingMigrationStatuses reports all embedded migrations as pending without
+// opening a database connection.
+func PendingMigrationStatuses(driver string) ([]MigrationStatus, error) {
+	normalized := normalizeDriver(driver)
+	sources, err := migrationSources(normalized)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]MigrationStatus, 0, len(sources))
+	for _, source := range sources {
+		result = append(result, MigrationStatus{
+			Version: source.Version,
+			Name:    filepath.Base(source.Path),
+			State:   string(goose.StatePending),
+		})
+	}
+	return result, nil
+}
+
+func migrationStatusesFromSQLDB(
+	ctx context.Context,
+	sqlDB *sql.DB,
+	driver string,
+) ([]MigrationStatus, error) {
+	normalized := normalizeDriver(driver)
+	sources, err := migrationSources(normalized)
+	if err != nil {
+		return nil, err
+	}
+	exists, err := versionTableExists(ctx, sqlDB, normalized)
 	if err != nil {
 		return nil, fmt.Errorf("check migration version table: %w", err)
 	}
 	if !exists {
-		sources := provider.ListSources()
 		result := make([]MigrationStatus, 0, len(sources))
 		for _, source := range sources {
 			result = append(result, MigrationStatus{
@@ -121,20 +234,84 @@ func MigrationStatuses(
 		}
 		return result, nil
 	}
-	statuses, err := provider.Status(ctx)
+	applied, err := appliedMigrationStates(ctx, sqlDB)
 	if err != nil {
-		return nil, fmt.Errorf("read migration status: %w", err)
+		return nil, err
 	}
-	result := make([]MigrationStatus, 0, len(statuses))
-	for _, status := range statuses {
-		result = append(result, MigrationStatus{
-			Version:   status.Source.Version,
-			Name:      filepath.Base(status.Source.Path),
-			State:     string(status.State),
-			AppliedAt: status.AppliedAt,
-		})
+	if err := rejectUnknownMigrations(sources, applied); err != nil {
+		return nil, err
+	}
+	result := make([]MigrationStatus, 0, len(sources))
+	for _, source := range sources {
+		status := MigrationStatus{
+			Version: source.Version,
+			Name:    filepath.Base(source.Path),
+			State:   string(goose.StatePending),
+		}
+		if appliedAt, ok := applied[source.Version]; ok {
+			status.State = string(goose.StateApplied)
+			status.AppliedAt = appliedAt
+		}
+		result = append(result, status)
 	}
 	return result, nil
+}
+
+func appliedMigrationStates(ctx context.Context, sqlDB *sql.DB) (map[int64]time.Time, error) {
+	rows, err := sqlDB.QueryContext(
+		ctx,
+		"SELECT version_id, is_applied, tstamp FROM goose_db_version ORDER BY id DESC",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read migration state: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	seen := make(map[int64]struct{})
+	applied := make(map[int64]time.Time)
+	for rows.Next() {
+		var (
+			version   int64
+			isApplied bool
+			tstamp    time.Time
+		)
+		if err := rows.Scan(&version, &isApplied, &tstamp); err != nil {
+			return nil, fmt.Errorf("scan migration state: %w", err)
+		}
+		if _, ok := seen[version]; ok {
+			continue
+		}
+		seen[version] = struct{}{}
+		if version > 0 && isApplied {
+			applied[version] = tstamp
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read migration state: %w", err)
+	}
+	return applied, nil
+}
+
+func rejectUnknownMigrations(sources []*goose.Source, applied map[int64]time.Time) error {
+	known := make(map[int64]struct{}, len(sources))
+	for _, source := range sources {
+		known[source.Version] = struct{}{}
+	}
+	var unknown []int64
+	for version := range applied {
+		if _, ok := known[version]; !ok {
+			unknown = append(unknown, version)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return fmt.Errorf(
+		"database has applied migration version(s) %v not present in this build; "+
+			"recreate the database or add the migration explicitly",
+		unknown,
+	)
 }
 
 func versionTableExists(ctx context.Context, sqlDB *sql.DB, driver string) (bool, error) {
@@ -160,4 +337,53 @@ func versionTableExists(ctx context.Context, sqlDB *sql.DB, driver string) (bool
 	default:
 		return false, fmt.Errorf("unsupported database driver %q", driver)
 	}
+}
+
+// sqliteReadOnlyTarget derives the filesystem path and a read-only DSN that
+// preserves non-write connection pragmas while preventing journal changes.
+func sqliteReadOnlyTarget(dsn string) (string, string, error) {
+	base, rawQuery, _ := strings.Cut(dsn, "?")
+	path := base
+	if rawPath, isFileURI := strings.CutPrefix(base, "file:"); isFileURI {
+		if trimmed, ok := strings.CutPrefix(rawPath, "//"); ok {
+			rawPath = trimmed
+		}
+		unescaped, err := url.PathUnescape(rawPath)
+		if err != nil {
+			return "", "", fmt.Errorf("parse sqlite dsn path: %w", err)
+		}
+		path = unescaped
+	}
+	if path == "" {
+		return "", "", errors.New("sqlite dsn path is empty")
+	}
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "", "", fmt.Errorf("parse sqlite dsn query: %w", err)
+	}
+	query.Set("mode", "ro")
+	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		// A checkpointed/closed WAL database would otherwise create -wal/-shm
+		// sidecars when opened read-only. No WAL file means immutable reads are
+		// equivalent to the durable database state.
+		query.Set("immutable", "1")
+	} else if err != nil {
+		return "", "", fmt.Errorf("stat sqlite wal file: %w", err)
+	}
+	if pragmas, ok := query["_pragma"]; ok {
+		filtered := make([]string, 0, len(pragmas)+1)
+		for _, pragma := range pragmas {
+			lower := strings.ToLower(pragma)
+			if strings.Contains(lower, "journal_mode") ||
+				strings.Contains(lower, "synchronous") {
+				continue
+			}
+			filtered = append(filtered, pragma)
+		}
+		query["_pragma"] = append(filtered, "query_only(1)")
+	} else {
+		query["_pragma"] = []string{"query_only(1)"}
+	}
+	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query.Encode()}
+	return path, u.String(), nil
 }

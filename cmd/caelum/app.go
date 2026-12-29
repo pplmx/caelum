@@ -27,10 +27,10 @@ func initApp(
 		return nil, nil, err
 	}
 	//nolint:contextcheck // Kratos generated HTTP handlers propagate request contexts; linter cannot trace generated code.
-	return buildApp(db, logger, cfg), cleanup, nil
+	return buildApp(ctx, db, logger, cfg), cleanup, nil
 }
 
-func buildApp(db *gorm.DB, logger *slog.Logger, cfg *config.Config) *kratos.App {
+func buildApp(ctx context.Context, db *gorm.DB, logger *slog.Logger, cfg *config.Config) *kratos.App {
 	checker := data.NewDBChecker(db)
 	registry := metrics.New()
 
@@ -49,6 +49,7 @@ func buildApp(db *gorm.DB, logger *slog.Logger, cfg *config.Config) *kratos.App 
 	postService := service.NewPostService(postUseCase)
 	commentService := service.NewCommentService(commentUseCase)
 
+	//nolint:contextcheck // Generated HTTP handlers propagate request contexts; linter cannot trace generated code.
 	httpServer := server.NewHTTPServer(
 		cfg,
 		logger,
@@ -69,5 +70,5 @@ func buildApp(db *gorm.DB, logger *slog.Logger, cfg *config.Config) *kratos.App 
 		postService,
 		tagService,
 	)
-	return app.New(logger, httpServer, grpcServer)
+	return app.New(ctx, logger, httpServer, grpcServer)
 }

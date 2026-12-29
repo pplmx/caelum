@@ -90,19 +90,11 @@ func showMigrationStatus(
 	cfg *config.Config,
 	jsonOutput, check, dryRun bool,
 ) error {
-	cfgCopy := *cfg
-	cfgCopy.DB.AutoMigrate = false
-	db, cleanup, err := data.NewDBConnContext(
+	statuses, err := data.ReadOnlyMigrationStatuses(
 		cmd.Context(),
-		&cfgCopy,
+		cfg,
 		slog.New(slog.DiscardHandler),
 	)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	statuses, err := data.MigrationStatuses(cmd.Context(), db, cfg.DB.Driver)
 	if err != nil {
 		return err
 	}

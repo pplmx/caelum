@@ -1,10 +1,13 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pplmx/caelum/internal/config"
@@ -155,5 +158,114 @@ func TestMigrationStatusesAndCanceledContext(t *testing.T) {
 	cancel()
 	if _, _, err := NewDBConnContext(canceled, cfg, logger); !errors.Is(err, context.Canceled) {
 		t.Fatalf("NewDBConnContext(canceled) error = %v, want context.Canceled", err)
+	}
+}
+
+func TestReadOnlyMigrationStatusesDoesNotModifySQLiteFile(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	dir := t.TempDir()
+
+	missing := filepath.Join(dir, "missing.db")
+	missingCfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         missing,
+		AutoMigrate: false,
+	}}
+	statuses, err := ReadOnlyMigrationStatuses(t.Context(), missingCfg, logger)
+	if err != nil {
+		t.Fatalf("ReadOnlyMigrationStatuses(missing) error = %v", err)
+	}
+	if len(statuses) != 1 || statuses[0].Version != 1 ||
+		statuses[0].Name != "00001_init.sql" || statuses[0].State != "pending" {
+		t.Fatalf("missing statuses = %+v, want pending 00001_init.sql", statuses)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ReadOnlyMigrationStatuses created missing file: %v", err)
+	}
+
+	existing := filepath.Join(dir, "existing.db")
+	cfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         existing,
+		AutoMigrate: false,
+	}}
+	db, cleanup, err := NewDBConnContext(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("NewDBConnContext() error = %v", err)
+	}
+	if applied, err := migrate(t.Context(), db, "sqlite"); err != nil || applied != 1 {
+		cleanup()
+		t.Fatalf("migrate() = %d, %v; want 1, nil", applied, err)
+	}
+	cleanup()
+
+	beforeFile, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatalf("read database before status: %v", err)
+	}
+	beforeEntries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read directory before status: %v", err)
+	}
+	statuses, err = ReadOnlyMigrationStatuses(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("ReadOnlyMigrationStatuses(existing) error = %v", err)
+	}
+	if len(statuses) != 1 || statuses[0].Version != 1 ||
+		statuses[0].Name != "00001_init.sql" || statuses[0].State != "applied" ||
+		statuses[0].AppliedAt.IsZero() {
+		t.Fatalf("existing statuses = %+v, want applied 00001_init.sql", statuses)
+	}
+	afterFile, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatalf("read database after status: %v", err)
+	}
+	if !bytes.Equal(beforeFile, afterFile) {
+		t.Fatal("ReadOnlyMigrationStatuses modified SQLite database file")
+	}
+	afterEntries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read directory after status: %v", err)
+	}
+	if len(beforeEntries) != len(afterEntries) {
+		t.Fatalf("directory entries changed: before=%d after=%d", len(beforeEntries), len(afterEntries))
+	}
+	for i := range beforeEntries {
+		if beforeEntries[i].Name() != afterEntries[i].Name() {
+			t.Fatalf("directory entry %d changed: %q -> %q", i, beforeEntries[i].Name(), afterEntries[i].Name())
+		}
+	}
+}
+
+func TestMigrationStatusesRejectsUnknownAppliedVersion(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	path := filepath.Join(t.TempDir(), "orphan.db")
+	cfg := &config.Config{DB: config.DBConfig{
+		Driver:      "sqlite",
+		DSN:         path,
+		AutoMigrate: false,
+	}}
+	db, cleanup, err := NewDBConnContext(t.Context(), cfg, logger)
+	if err != nil {
+		t.Fatalf("NewDBConnContext() error = %v", err)
+	}
+	defer cleanup()
+	if applied, err := migrate(t.Context(), db, "sqlite"); err != nil || applied != 1 {
+		t.Fatalf("migrate() = %d, %v; want 1, nil", applied, err)
+	}
+	if err := db.Exec(
+		"INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, ?)",
+		2,
+		true,
+	).Error; err != nil {
+		t.Fatalf("insert orphan migration version: %v", err)
+	}
+	if _, err := MigrationStatuses(t.Context(), db, "sqlite"); err == nil ||
+		!strings.Contains(err.Error(), "[2]") {
+		t.Fatalf("MigrationStatuses() error = %v, want unknown version 2", err)
+	}
+	if _, err := migrate(t.Context(), db, "sqlite"); err == nil ||
+		!strings.Contains(err.Error(), "[2]") {
+		t.Fatalf("migrate() error = %v, want unknown version 2", err)
 	}
 }

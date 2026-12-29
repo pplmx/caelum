@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -33,4 +35,22 @@ func TestInitAppWiresDependencies(t *testing.T) {
 		t.Fatal("initApp() returned nil cleanup")
 	}
 	cleanup()
+}
+
+func TestInitAppHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.DB.Driver = "sqlite"
+	cfg.DB.DSN = ":memory:"
+	cfg.DB.AutoMigrate = false
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	application, cleanup, err := initApp(ctx, slog.New(slog.DiscardHandler), &cfg)
+	if cleanup != nil {
+		cleanup()
+	}
+	if application != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("initApp(canceled) = (%v, %v), want (nil, context.Canceled)", application, err)
+	}
 }

@@ -134,10 +134,9 @@ Request ID and metrics behavior:
   selecting Kratos's XML/YAML codecs. Unsupported request `Content-Type` values
   return a `CODEC` 400 error.
 - Server read/write/idle timeouts and the handler timeout are configurable.
-  `http.read_timeout` bounds connection reads (including request uploads);
-  `http.timeout` bounds matched-route execution. Request body decoding uses the
-  smaller of `http.timeout` and `http.read_timeout` as its deadline, and the
-  server read deadline is restored after decoding. The gRPC handler timeout is
+  `http.read_timeout` bounds connection reads (including request uploads and
+  post-error body draining) and is never cleared by request middleware;
+  `http.timeout` bounds matched-route execution. The gRPC handler timeout is
   configured separately.
 
 ## API contract and code generation
@@ -212,18 +211,20 @@ pools, or exporters requires a restart.
 `config.Default()` returns the complete documented defaults; `WithDefaults()`
 fills unset unambiguous fields while preserving explicit boolean/ratio zero
 values. Defaults live in `configs/config.yaml` and are covered against drift by
-the config tests. Run `caelum config validate --json` to inspect the effective
-values and environment variable names.
+the config tests. Run `caelum config validate --json` to inspect a summary of
+key effective values.
 
 Supported database drivers are `sqlite` and `postgres`. Logging levels are
 `debug`, `info`, `warn`, and `error`; formats are `text` and `json`. Durations
 must include a unit (`5s`, `2m`); unitless numbers are rejected. Configuration
 decoding rejects unknown keys in config files so typos fail startup instead of
 being ignored. Environment variables are resolved only for known keys.
-Validation rejects negative durations, negative pool limits, invalid driver/log
-values, invalid tracing ratios, and missing PostgreSQL DSNs. `max_idle_conns`
-is clamped to `max_open_conns`. PostgreSQL pool settings are applied to the
-connection pool; SQLite uses a single connection for consistency.
+Explicit non-positive durations are rejected during config decoding, and
+validation rejects negative durations, negative pool limits, invalid
+driver/log values, invalid tracing ratios, and missing PostgreSQL DSNs.
+`max_idle_conns` is clamped to `max_open_conns`. PostgreSQL pool settings are
+applied to the connection pool; SQLite uses a single connection for
+consistency.
 
 `db.auto_migrate` applies pending embedded schema migrations on startup.
 PostgreSQL auto-migration uses a goose session advisory lock so concurrent
@@ -246,9 +247,9 @@ a valid OpenTelemetry span context is active. The GORM logger implements
 `gorm.ParamsFilter` so SQL values remain placeholders and user content never
 appears in slow-query or error logs, regardless of dialect quoting. Request
 logs include only sanitized code/reason/message fields; panic recovery logs
-panic details and stack without request payloads. The GORM logger uses warning
-level for slow queries and errors (the application `log.level` controls
-application logs).
+panic type and stack without panic values or request payloads. The GORM logger
+uses warning level for slow queries and errors (the application `log.level`
+controls application logs).
 
 ## Tracing
 
@@ -285,7 +286,11 @@ Migration compatibility:
 
 - The baseline migration creates the complete schema from scratch. Databases
   created by older unreleased schemas are not adopted in place and should be
-  recreated or migrated explicitly before deployment.
+  recreated or migrated explicitly before deployment. Status and migration
+  startup reject applied versions that are not present in the embedded build.
+- Migration status and `--dry-run` are read-only: SQLite files are opened
+  read-only, and missing database files report pending migrations without being
+  created.
 - PostgreSQL migrations use a session-level advisory lock and a 5-minute
   startup migration timeout. Multi-replica deployments should still prefer an
   explicit migration job (`db.auto_migrate=false`) when schema changes are large.

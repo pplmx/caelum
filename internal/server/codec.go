@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"math"
 	"mime"
 	"net/http"
 	"strconv"
@@ -60,6 +61,7 @@ func (protoJSONCodec) Unmarshal(data []byte, v any) error {
 // XML/YAML codecs, which cannot encode protobuf messages or Kratos errors.
 func selectHTTPCodec(values []string) (encoding.Codec, string) {
 	bestQ := -1.0
+	bestSpecificity := -1
 	var bestCodec encoding.Codec
 	var bestContentType string
 	for _, raw := range values {
@@ -71,24 +73,36 @@ func selectHTTPCodec(values []string) (encoding.Codec, string) {
 			q := 1.0
 			if rawQ, ok := params["q"]; ok {
 				parsed, err := strconv.ParseFloat(strings.TrimSpace(rawQ), 64)
-				if err != nil || parsed <= 0 {
+				if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) ||
+					parsed <= 0 || parsed > 1 {
 					continue
 				}
 				q = parsed
 			}
-			if q <= bestQ {
-				continue
-			}
+			var (
+				codec       encoding.Codec
+				contentType string
+				specificity int
+			)
 			switch strings.ToLower(mediaType) {
 			case "application/protojson":
-				if codec := encoding.GetCodec("protojson"); codec != nil {
-					bestQ, bestCodec, bestContentType = q, codec, "application/protojson"
-				}
-			case "application/json", "application/*", "*/*":
-				if codec := encoding.GetCodec("json"); codec != nil {
-					bestQ, bestCodec, bestContentType = q, codec, "application/json"
-				}
+				codec, contentType, specificity = encoding.GetCodec("protojson"), "application/protojson", 2
+			case "application/json":
+				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 2
+			case "application/*":
+				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 1
+			case "*/*":
+				codec, contentType, specificity = encoding.GetCodec("json"), "application/json", 0
+			default:
+				continue
 			}
+			if codec == nil {
+				continue
+			}
+			if q < bestQ || (q == bestQ && specificity <= bestSpecificity) {
+				continue
+			}
+			bestQ, bestSpecificity, bestCodec, bestContentType = q, specificity, codec, contentType
 		}
 	}
 	if bestCodec != nil {
@@ -148,16 +162,11 @@ func requestDecoder(r *http.Request, v any) error {
 		}
 	}
 
-	if state := requestStateFromContext(r.Context()); state != nil {
-		finish := state.beginBodyRead()
-		defer finish()
-		if err := khttp.DefaultRequestDecoder(r, v); err != nil {
-			if state.bodyExceeded {
-				return payloadTooLargeError()
-			}
-			return err
+	if err := khttp.DefaultRequestDecoder(r, v); err != nil {
+		if state := requestStateFromContext(r.Context()); state != nil && state.bodyExceeded {
+			return payloadTooLargeError()
 		}
-		return nil
+		return err
 	}
-	return khttp.DefaultRequestDecoder(r, v)
+	return nil
 }

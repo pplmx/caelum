@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -14,11 +15,12 @@ import (
 var Version = "v1.0.0"
 
 // New assembles the Kratos application.
-func New(logger *slog.Logger, hs *khttp.Server, gs *kgrpc.Server) *kratos.App {
+func New(ctx context.Context, logger *slog.Logger, hs *khttp.Server, gs *kgrpc.Server) *kratos.App {
 	return kratos.New(
 		kratos.Name("caelum"),
 		kratos.Version(Version),
 		kratos.Logger(logger),
+		kratos.Context(ctx),
 		kratos.Server(hs, gs),
 		kratos.StopTimeout(10*time.Second),
 	)

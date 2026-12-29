@@ -252,6 +252,9 @@ func durationDecodeHook(_ reflect.Type, to reflect.Type, data any) (any, error) 
 		return data, nil
 	}
 	if value, ok := data.(time.Duration); ok {
+		if value <= 0 {
+			return nil, fmt.Errorf("invalid duration %s: must be positive", value)
+		}
 		return value, nil
 	}
 	raw, ok := data.(string)
@@ -264,8 +267,8 @@ func durationDecodeHook(_ reflect.Type, to reflect.Type, data any) (any, error) 
 	}
 	trimmed := strings.TrimSpace(raw)
 	duration, err := time.ParseDuration(trimmed)
-	if err != nil || (duration == 0 && !strings.ContainsAny(trimmed, "nsuµmhμ")) {
-		return nil, fmt.Errorf("invalid duration %q: must include a unit such as 5s", raw)
+	if err != nil || duration <= 0 {
+		return nil, fmt.Errorf("invalid duration %q: must be positive and include a unit such as 5s", raw)
 	}
 	return duration, nil
 }

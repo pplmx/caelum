@@ -6,12 +6,12 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/middleware"
 	"github.com/go-kratos/kratos/v3/transport"
+	"github.com/pplmx/caelum/internal/errorreason"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -108,24 +108,9 @@ func (r *Registry) Middleware() middleware.Middleware {
 			reply, err = handler(ctx, req)
 
 			code := kerrors.Code(err)
-			reason := errorReason(err)
+			reason := errorreason.Reason(err)
 			r.Observe(kind, operation, code, reason, time.Since(start))
 			return reply, err
 		}
 	}
-}
-
-func errorReason(err error) string {
-	if err == nil {
-		return "OK"
-	}
-	if reason := kerrors.Reason(err); reason != "" {
-		return reason
-	}
-	if code := kerrors.Code(err); code > 0 {
-		if text := http.StatusText(code); text != "" {
-			return strings.ToUpper(strings.ReplaceAll(text, " ", "_"))
-		}
-	}
-	return "UNKNOWN"
 }

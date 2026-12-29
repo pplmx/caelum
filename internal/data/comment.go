@@ -98,6 +98,9 @@ func (r *commentRepository) GetCommentsByID(
 	ctx context.Context,
 	id, page, pageSize uint32,
 ) ([]*biz.Comment, uint32, error) {
+	page = biz.NormalizePage(page)
+	pageSize = biz.NormalizePageSize(pageSize)
+
 	var total int64
 	if err := r.db.WithContext(ctx).
 		Raw(commentSubtreeCTE+" SELECT COUNT(*) FROM comments c JOIN subtree s ON c.id = s.id", id).

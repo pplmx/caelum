@@ -99,7 +99,12 @@ func newTestEnvWithLogger(
 		postSvc,
 		tagSvc,
 	)
-	ts := httptest.NewServer(httpSrv)
+	ts := httptest.NewUnstartedServer(httpSrv)
+	ts.Config.ReadHeaderTimeout = httpSrv.ReadHeaderTimeout
+	ts.Config.ReadTimeout = httpSrv.ReadTimeout
+	ts.Config.WriteTimeout = httpSrv.WriteTimeout
+	ts.Config.IdleTimeout = httpSrv.IdleTimeout
+	ts.Start()
 	t.Cleanup(ts.Close)
 	grpcSrv := server.NewGRPCServer(
 		cfg,

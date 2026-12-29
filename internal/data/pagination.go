@@ -30,6 +30,9 @@ func listPage[T any](
 	page, pageSize uint32,
 	order string,
 ) ([]T, uint32, error) {
+	page = biz.NormalizePage(page)
+	pageSize = biz.NormalizePageSize(pageSize)
+
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err

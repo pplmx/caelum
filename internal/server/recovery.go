@@ -70,7 +70,7 @@ func logPanic(ctx context.Context, logger *slog.Logger, recovered any) {
 		slog.String("kind", "server"),
 		slog.String("component", kind),
 		slog.String("operation", operation),
-		slog.String("panic", fmt.Sprint(recovered)),
+		slog.String("panic_type", fmt.Sprintf("%T", recovered)),
 		slog.String("stack", string(debug.Stack())),
 	)
 	attrs = append(attrs, reqctx.LogAttrs(ctx)...)

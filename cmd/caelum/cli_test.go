@@ -144,6 +144,9 @@ func TestMigrateStatusAndDryRun(t *testing.T) {
 	if status.Pending != 1 {
 		t.Fatalf("dry-run modified migrations: %+v", status)
 	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("migrate status/dry-run created SQLite file: %v", err)
+	}
 
 	if output, err := runRootCommand(t, "migrate", "--config", path); err != nil {
 		t.Fatalf("migrate apply error = %v, output = %q", err, output)

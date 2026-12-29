@@ -73,6 +73,9 @@ func newRootCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
 			return application.Run()
 		},
 	}

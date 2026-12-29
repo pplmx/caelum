@@ -103,6 +103,10 @@ func TestMetricsBindAndRoutingErrors(t *testing.T) {
 	if status != http.StatusNotFound || body["reason"] != "NOT_FOUND" {
 		t.Fatalf("GET /api/v1/missing status = %d, body = %v", status, body)
 	}
+	status, body = env.request(http.MethodGet, "/api/v1/posts/999999", nil)
+	if status != http.StatusNotFound || body["reason"] != "NOT_FOUND" {
+		t.Fatalf("GET /api/v1/posts/999999 status = %d, body = %v", status, body)
+	}
 
 	req, err := http.NewRequestWithContext(
 		t.Context(),
@@ -142,6 +146,8 @@ func TestMetricsBindAndRoutingErrors(t *testing.T) {
 		`caelum_server_request_duration_seconds_count{kind="http",operation="/api/v1/posts"} 1`,
 		`caelum_server_requests_total{code="404",kind="http",operation="http:get",reason="NOT_FOUND"} 1`,
 		`caelum_server_request_duration_seconds_count{kind="http",operation="http:get"} 1`,
+		`caelum_server_requests_total{code="404",kind="http",operation="/api/v1/posts/{id}",reason="NOT_FOUND"} 1`,
+		`caelum_server_request_duration_seconds_count{kind="http",operation="/api/v1/posts/{id}"} 1`,
 	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("GET /metrics body does not contain %q", want)

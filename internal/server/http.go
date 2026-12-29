@@ -32,10 +32,6 @@ func NewHTTPServer(
 
 	tracingEnabled := cfg != nil && cfg.Tracing.Enabled
 	metricsEnabled := cfg != nil && cfg.Metrics.Enabled && metricsRegistry != nil
-	readTimeout := httpCfg.ReadTimeout
-	if httpCfg.Timeout > 0 && (readTimeout <= 0 || httpCfg.Timeout < readTimeout) {
-		readTimeout = httpCfg.Timeout
-	}
 
 	middlewares := []kmiddleware.Middleware{
 		requestLogging(logger),
@@ -43,12 +39,10 @@ func NewHTTPServer(
 		validateProto(),
 	}
 	observation := httpObservationFilter{
-		logger:            logger,
-		metrics:           metricsRegistry,
-		metricsEnabled:    metricsEnabled,
-		tracingEnabled:    tracingEnabled,
-		readTimeout:       readTimeout,
-		serverReadTimeout: httpCfg.ReadTimeout,
+		logger:         logger,
+		metrics:        metricsRegistry,
+		metricsEnabled: metricsEnabled,
+		tracingEnabled: tracingEnabled,
 	}
 	opts := []khttp.ServerOption{
 		khttp.Filter(

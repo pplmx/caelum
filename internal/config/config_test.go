@@ -32,7 +32,7 @@ func TestLoadDefaults(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.DB.Driver != "sqlite" || cfg.DB.DSN != "caelum.db" || !cfg.DB.AutoMigrate {
 		t.Fatalf("unexpected DB config: %+v", cfg.DB)
@@ -71,7 +71,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal("Metrics.Enabled = false, want true")
 	}
 	if !reflect.DeepEqual(*cfg, Default()) {
-		t.Fatalf("Load() defaults = %+v, want Default() = %+v", *cfg, Default())
+		t.Fatalf("LoadWithViper() defaults = %+v, want Default() = %+v", *cfg, Default())
 	}
 }
 
@@ -82,7 +82,7 @@ func TestLoadMetricsEnv(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.Metrics.Enabled {
 		t.Fatal("Metrics.Enabled = true, want false from environment")
@@ -95,7 +95,7 @@ func TestLoadRejectsUnknownKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := LoadWithViper(NewViper(), path); err == nil {
-		t.Fatal("Load() expected error for unknown config key")
+		t.Fatal("LoadWithViper() expected error for unknown config key")
 	}
 }
 
@@ -144,7 +144,7 @@ tracing:
 
 	cfg, err := LoadWithViper(NewViper(), path)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.DB.Driver != "postgres" || cfg.DB.AutoMigrate {
 		t.Fatalf("unexpected DB config: %+v", cfg.DB)
@@ -185,7 +185,7 @@ func TestLoadLogAddSourceEnv(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if !cfg.Log.AddSource {
 		t.Fatal("Log.AddSource = false, want true from environment")
@@ -206,7 +206,7 @@ func TestLoadDefaultSearchPath(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.HTTP.Addr != ":28080" {
 		t.Fatalf("HTTP.Addr = %q, want :28080", cfg.HTTP.Addr)
@@ -215,7 +215,7 @@ func TestLoadDefaultSearchPath(t *testing.T) {
 
 func TestLoadMissingExplicitFile(t *testing.T) {
 	if _, err := LoadWithViper(NewViper(), filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
-		t.Fatal("Load() expected error for missing explicit config file")
+		t.Fatal("LoadWithViper() expected error for missing explicit config file")
 	}
 }
 
@@ -225,7 +225,7 @@ func TestLoadInvalidFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := LoadWithViper(NewViper(), path); err == nil {
-		t.Fatal("Load() expected error for invalid config file")
+		t.Fatal("LoadWithViper() expected error for invalid config file")
 	}
 }
 
@@ -246,7 +246,7 @@ func TestLoadInvalidLogConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := LoadWithViper(NewViper(), path); err == nil {
-				t.Fatalf("Load() expected error for invalid log config: %s", tt.content)
+				t.Fatalf("LoadWithViper() expected error for invalid log config: %s", tt.content)
 			}
 		})
 	}
@@ -266,6 +266,8 @@ func TestLoadInvalidProductionConfig(t *testing.T) {
 		{name: "postgres missing dsn", content: "db:\n  driver: postgres\n"},
 		{name: "duration without unit", content: "http:\n  timeout: 5\n"},
 		{name: "zero duration without unit", content: "http:\n  timeout: \"0\"\n"},
+		{name: "zero duration with unit", content: "http:\n  timeout: \"0s\"\n"},
+		{name: "zero grpc duration with unit", content: "grpc:\n  timeout: \"0s\"\n"},
 		{name: "negative duration", content: "http:\n  timeout: -5s\n"},
 		{name: "negative body limit", content: "http:\n  max_body_bytes: -1\n"},
 	}
@@ -277,7 +279,7 @@ func TestLoadInvalidProductionConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := LoadWithViper(NewViper(), path); err == nil {
-				t.Fatalf("Load() expected error for invalid config: %s", tt.content)
+				t.Fatalf("LoadWithViper() expected error for invalid config: %s", tt.content)
 			}
 		})
 	}
@@ -299,7 +301,7 @@ func TestLoadClampsIdlePoolToOpen(t *testing.T) {
 			}
 			cfg, err := LoadWithViper(NewViper(), path)
 			if err != nil {
-				t.Fatalf("Load() error = %v", err)
+				t.Fatalf("LoadWithViper() error = %v", err)
 			}
 			if cfg.DB.MaxOpenConns != 2 || cfg.DB.MaxIdleConns != 2 {
 				t.Fatalf("pool config = %+v, want open=2 idle=2", cfg.DB)
@@ -322,6 +324,20 @@ func TestDurationEnvRequiresUnit(t *testing.T) {
 	}
 }
 
+func TestDurationEnvRejectsZeroWithUnit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	for _, value := range []string{"0s", "+0s", "-0s"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("CAELUM_HTTP_TIMEOUT", value)
+			if _, err := LoadWithViper(NewViper(), ""); err == nil {
+				t.Fatalf("LoadWithViper() expected error for zero duration %q", value)
+			}
+		})
+	}
+}
+
 func TestLoadDSNFromEnvironmentOnly(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -329,7 +345,7 @@ func TestLoadDSNFromEnvironmentOnly(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.DB.DSN != "env.sqlite" {
 		t.Fatalf("db.dsn = %q, want env.sqlite", cfg.DB.DSN)
@@ -344,7 +360,7 @@ func TestLoadPostgresFromEnvironment(t *testing.T) {
 
 	cfg, err := LoadWithViper(NewViper(), "")
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadWithViper() error = %v", err)
 	}
 	if cfg.DB.Driver != "postgres" || cfg.DB.DSN != "postgres://localhost/caelum" {
 		t.Fatalf("db = %+v, want postgres with environment DSN", cfg.DB)

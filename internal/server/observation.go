@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pplmx/caelum/internal/errorreason"
 	"github.com/pplmx/caelum/internal/metrics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -18,17 +19,14 @@ import (
 type httpRequestStateKey struct{}
 
 type httpRequestState struct {
-	start             time.Time
-	status            int
-	wroteHeader       bool
-	operation         string
-	errorCode         int
-	errorReason       string
-	errorMessage      string
-	bodyExceeded      bool
-	readTimeout       time.Duration
-	serverReadTimeout time.Duration
-	writer            http.ResponseWriter
+	start        time.Time
+	status       int
+	wroteHeader  bool
+	operation    string
+	errorCode    int
+	errorReason  string
+	errorMessage string
+	bodyExceeded bool
 }
 
 func requestStateFromContext(ctx context.Context) *httpRequestState {
@@ -50,23 +48,6 @@ func (s *httpRequestState) setError(err error) {
 	s.errorCode = info.code
 	s.errorReason = info.reason
 	s.errorMessage = info.message
-}
-
-func (s *httpRequestState) beginBodyRead() func() {
-	if s == nil || s.readTimeout <= 0 || s.writer == nil {
-		return func() {}
-	}
-	controller := http.NewResponseController(s.writer)
-	if err := controller.SetReadDeadline(time.Now().Add(s.readTimeout)); err != nil {
-		return func() {}
-	}
-	return func() {
-		restore := time.Time{}
-		if s.serverReadTimeout > 0 {
-			restore = s.start.Add(s.serverReadTimeout)
-		}
-		_ = controller.SetReadDeadline(restore)
-	}
 }
 
 type trackingResponseWriter struct {
@@ -95,12 +76,10 @@ func (w *trackingResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 type httpObservationFilter struct {
-	logger            *slog.Logger
-	metrics           *metrics.Registry
-	metricsEnabled    bool
-	tracingEnabled    bool
-	readTimeout       time.Duration
-	serverReadTimeout time.Duration
+	logger         *slog.Logger
+	metrics        *metrics.Registry
+	metricsEnabled bool
+	tracingEnabled bool
 }
 
 func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
@@ -110,11 +89,8 @@ func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		state := &httpRequestState{
-			start:             time.Now(),
-			status:            http.StatusOK,
-			readTimeout:       f.readTimeout,
-			serverReadTimeout: f.serverReadTimeout,
-			writer:            w,
+			start:  time.Now(),
+			status: http.StatusOK,
 		}
 		ctx := context.WithValue(r.Context(), httpRequestStateKey{}, state)
 
@@ -154,7 +130,7 @@ func (f httpObservationFilter) Apply(next http.Handler) http.Handler {
 			code = state.errorCode
 		}
 		if reason == "" {
-			reason = reasonForStatus(code)
+			reason = errorreason.ReasonForStatus(code)
 		}
 		latency := time.Since(state.start)
 
@@ -202,29 +178,4 @@ func fallbackHTTPOperation(r *http.Request) string {
 	default:
 		return "http:other"
 	}
-}
-
-func reasonForStatus(code int) string {
-	if code >= http.StatusOK && code < http.StatusMultipleChoices {
-		return "OK"
-	}
-	switch code {
-	case http.StatusNotFound:
-		return "NOT_FOUND"
-	case http.StatusMethodNotAllowed:
-		return "METHOD_NOT_ALLOWED"
-	case http.StatusRequestEntityTooLarge:
-		return "PAYLOAD_TOO_LARGE"
-	case 499:
-		return "CLIENT_CLOSED"
-	case http.StatusServiceUnavailable:
-		return "SERVICE_UNAVAILABLE"
-	case http.StatusGatewayTimeout:
-		return "TIMEOUT"
-	}
-	text := strings.ToUpper(strings.ReplaceAll(http.StatusText(code), " ", "_"))
-	if text == "" {
-		return "UNKNOWN"
-	}
-	return text
 }

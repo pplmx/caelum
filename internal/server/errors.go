@@ -3,9 +3,9 @@ package server
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
+	"github.com/pplmx/caelum/internal/errorreason"
 	"google.golang.org/grpc/status"
 )
 
@@ -48,11 +48,7 @@ func normalizeErrorInfo(code int, reason, message string) errorInfo {
 		message = http.StatusText(code)
 	}
 	if reason == "" {
-		if code >= http.StatusInternalServerError {
-			reason = "INTERNAL"
-		} else {
-			reason = strings.ToUpper(strings.ReplaceAll(http.StatusText(code), " ", "_"))
-		}
+		reason = errorreason.ReasonForStatus(code)
 	}
 	return errorInfo{code: code, reason: reason, message: message}
 }
